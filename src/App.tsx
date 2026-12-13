@@ -18,7 +18,10 @@ import { createSyntheticCac89String, parseBarcodePayload } from './services/barc
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { SessionSetup } from './components/SessionSetup';
 import { MobileScanner } from './components/MobileScanner';
+import { HardwareScanner } from './components/HardwareScanner';
+import { NfcScanner } from './components/NfcScanner';
 import { ScanConfirmationModal } from './components/ScanConfirmationModal';
+import jmasLogo from './assets/jmas-spartan-logo.png';
 import { ManualEntryModal } from './components/ManualEntryModal';
 import { AttendanceList } from './components/AttendanceList';
 import { ExportView } from './components/ExportView';
@@ -28,6 +31,8 @@ import {
   Sun,
   Users,
   Camera,
+  Usb,
+  Nfc,
   FileDown,
   Settings,
   Sparkles,
@@ -49,8 +54,12 @@ export const App: React.FC = () => {
   const [storageConfig, setStorageConfigState] = useState<StorageConfig>(getStorageConfig);
 
   // Active view navigation
+  const isDesktopApp = Boolean(typeof window !== 'undefined' && window.desktopBridge?.isDesktop);
   const [activeView, setActiveView] = useState<ActiveView>('welcome');
   const [subTab, setSubTab] = useState<'scanner' | 'roster'>('scanner');
+  const [scannerMode, setScannerMode] = useState<'nfc' | 'hardware' | 'camera'>(() =>
+    typeof window !== 'undefined' && window.desktopBridge?.isDesktop ? 'hardware' : 'camera'
+  );
 
   // Modals & Popups
   const [pendingScanResult, setPendingScanResult] = useState<BarcodeParseResult | null>(null);
@@ -181,25 +190,39 @@ export const App: React.FC = () => {
     [session, feedbackOptions]
   );
 
-  // Barcode scanned event from camera
-  const handleBarcodeScanned = (result: BarcodeParseResult) => {
-    if (result.status === 'success') {
-      // Check for same-name duplicate
-      const duplicate = attendees.find(
-        (a) => a.displayName.toLowerCase() === (result.displayName || '').toLowerCase()
-      );
+  // Barcode scanned event from camera, USB/BT HID scanner, or external .exe bridge
+  const handleBarcodeScanned = useCallback(
+    (result: BarcodeParseResult, options?: { fastAutoConfirm?: boolean }) => {
+      if (result.status === 'success') {
+        // Check for same-name duplicate
+        const duplicate = attendees.find(
+          (a) => a.displayName.toLowerCase() === (result.displayName || '').toLowerCase()
+        );
 
-      if (duplicate) {
+        if (duplicate) {
+          triggerScanFeedback('warning', feedbackOptions);
+          setPendingScanResult(result);
+          return;
+        }
+
+        if (options?.fastAutoConfirm && result.displayName) {
+          handleAddAttendee(
+            result.displayName,
+            result.unit,
+            result.isSynthetic ? 'synthetic_demo' : 'scan'
+          );
+          return;
+        }
+
+        setPendingScanResult(result);
+      } else {
+        // Format not supported or malformed
         triggerScanFeedback('warning', feedbackOptions);
+        setPendingScanResult(result);
       }
-
-      setPendingScanResult(result);
-    } else {
-      // Format not supported or malformed
-      triggerScanFeedback('warning', feedbackOptions);
-      setPendingScanResult(result);
-    }
-  };
+    },
+    [attendees, feedbackOptions, handleAddAttendee]
+  );
 
   // Confirm pending scan
   const handleConfirmScanResult = (displayName: string, unit?: string) => {
@@ -280,13 +303,27 @@ export const App: React.FC = () => {
     <div className="min-h-screen bg-background text-foreground flex flex-col font-sans transition-colors">
       {/* Top Header */}
       <header className="sticky top-0 z-30 bg-card/90 backdrop-blur-md border-b border-border px-4 py-3 shadow-xs">
-        <div className="max-w-md mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center text-lg select-none">
-              🪪
-            </div>
-            <div>
-              <span className="font-bold text-sm tracking-tight block">Training Check-In</span>
+        <div className="max-w-md md:max-w-xl mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src={jmasLogo}
+              alt="JMAS Spartan Check-in"
+              className="w-9 h-9 rounded-full select-none flex-shrink-0 shadow-xs"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-bold text-sm tracking-tight truncate">Check-in</span>
+                {isDesktopApp && (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 flex-shrink-0">
+                    JMAS • Windows
+                  </span>
+                )}
+              </div>
+              {session && activeView !== 'welcome' && activeView !== 'setup' && (
+                <span className="text-[11px] text-muted-foreground block truncate">
+                  {session.title}
+                </span>
+              )}
             </div>
           </div>
 
@@ -323,7 +360,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-md w-full mx-auto p-4 pb-24">
+      <main className="flex-1 max-w-md md:max-w-xl w-full mx-auto p-4 pb-24">
         {activeView === 'welcome' && (
           <WelcomeScreen
             onCreateSession={() => setActiveView('setup')}
@@ -388,18 +425,100 @@ export const App: React.FC = () => {
 
             {/* View Sub-tabs */}
             {subTab === 'scanner' ? (
-              <MobileScanner
-                onScanResult={handleBarcodeScanned}
-                onOpenManualEntry={() => setShowManualModal(true)}
-                feedbackOptions={feedbackOptions}
-                onToggleFeedback={(type) =>
-                  setFeedbackOptions((prev) => ({
-                    ...prev,
-                    [type === 'sound' ? 'soundEnabled' : 'vibrationEnabled']:
-                      !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
-                  }))
-                }
-              />
+              <div className="space-y-3">
+                {/* Scanner Input Source Selector (FZ-M1 NFC vs USB/.exe vs Camera) */}
+                <div
+                  className="grid grid-cols-3 p-1 rounded-xl bg-muted/60 border border-border gap-1"
+                  role="tablist"
+                  aria-label="Scanner input mode"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scannerMode === 'nfc'}
+                    onClick={() => setScannerMode('nfc')}
+                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      scannerMode === 'nfc'
+                        ? 'bg-card text-foreground shadow-xs font-semibold'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <Nfc className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">FZ-M1 NFC</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scannerMode === 'hardware'}
+                    onClick={() => setScannerMode('hardware')}
+                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      scannerMode === 'hardware'
+                        ? 'bg-card text-foreground shadow-xs font-semibold'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <Usb className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">USB / .exe</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scannerMode === 'camera'}
+                    onClick={() => setScannerMode('camera')}
+                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      scannerMode === 'camera'
+                        ? 'bg-card text-foreground shadow-xs font-semibold'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">Camera</span>
+                  </button>
+                </div>
+
+                {scannerMode === 'nfc' ? (
+                  <NfcScanner
+                    onScanResult={handleBarcodeScanned}
+                    onOpenManualEntry={() => setShowManualModal(true)}
+                    feedbackOptions={feedbackOptions}
+                    onToggleFeedback={(type) =>
+                      setFeedbackOptions((prev) => ({
+                        ...prev,
+                        [type === 'sound' ? 'soundEnabled' : 'vibrationEnabled']:
+                          !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
+                      }))
+                    }
+                    isPaused={Boolean(pendingScanResult || showManualModal || showPrivacyModal)}
+                  />
+                ) : scannerMode === 'hardware' ? (
+                  <HardwareScanner
+                    onScanResult={handleBarcodeScanned}
+                    onOpenManualEntry={() => setShowManualModal(true)}
+                    feedbackOptions={feedbackOptions}
+                    onToggleFeedback={(type) =>
+                      setFeedbackOptions((prev) => ({
+                        ...prev,
+                        [type === 'sound' ? 'soundEnabled' : 'vibrationEnabled']:
+                          !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
+                      }))
+                    }
+                    isPaused={Boolean(pendingScanResult || showManualModal || showPrivacyModal)}
+                  />
+                ) : (
+                  <MobileScanner
+                    onScanResult={handleBarcodeScanned}
+                    onOpenManualEntry={() => setShowManualModal(true)}
+                    feedbackOptions={feedbackOptions}
+                    onToggleFeedback={(type) =>
+                      setFeedbackOptions((prev) => ({
+                        ...prev,
+                        [type === 'sound' ? 'soundEnabled' : 'vibrationEnabled']:
+                          !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
+                      }))
+                    }
+                  />
+                )}
+              </div>
             ) : (
               <AttendanceList
                 attendees={attendees}
@@ -429,7 +548,7 @@ export const App: React.FC = () => {
           aria-label="Session Navigation"
           className="fixed bottom-0 inset-x-0 bg-card/95 backdrop-blur-md border-t border-border p-3 z-20"
         >
-          <div className="max-w-md mx-auto flex items-center justify-between gap-3">
+          <div className="max-w-md md:max-w-xl mx-auto flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <div className="text-xs">
                 <span className="font-bold text-foreground text-sm block">

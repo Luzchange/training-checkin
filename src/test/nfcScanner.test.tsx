@@ -1,0 +1,206 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import {
+  isPanasonicFzM1ReaderName,
+  selectPreferredNfcReader,
+  parsePivSubjectCn,
+  parseNfcNdefText,
+  parseNfcCardEvent,
+  NfcCardEvent,
+} from '../services/nfcParser';
+import { createSyntheticCac89String } from '../services/barcodeParser';
+import { NfcScanner } from '../components/NfcScanner';
+import { BarcodeParseResult } from '../types';
+import { DesktopBridgeApi } from '../types/desktop';
+
+describe('Panasonic FZ-M1 NFC & PC/SC Parser', () => {
+  it('identifies Panasonic Toughpad FZ-M1 contactless NFC readers and prioritizes them', () => {
+    expect(isPanasonicFzM1ReaderName('Panasonic FZ-M1 Contactless Reader 0')).toBe(true);
+    expect(isPanasonicFzM1ReaderName('NXP PN547 NFC Reader 0')).toBe(true);
+    expect(isPanasonicFzM1ReaderName('Identiv uTrust 4701 F CL Reader 0')).toBe(true);
+    expect(isPanasonicFzM1ReaderName('Generic USB Contact Reader 0')).toBe(false);
+
+    const preferred = selectPreferredNfcReader([
+      {
+        name: 'Generic USB Contact Reader 0',
+        isContactless: false,
+        isPanasonicFzM1Match: false,
+        cardPresent: false,
+      },
+      {
+        name: 'Panasonic FZ-M1 Contactless Reader 0',
+        isContactless: true,
+        isPanasonicFzM1Match: true,
+        cardPresent: false,
+      },
+    ]);
+    expect(preferred).toBe('Panasonic FZ-M1 Contactless Reader 0');
+  });
+
+  it('parses DoD CAC / PIV X.509 Subject CN and strips numeric EDIPI immediately', () => {
+    const res1 = parsePivSubjectCn('GAKURIA.MARTIN.G.1234567890');
+    expect(res1.status).toBe('success');
+    expect(res1.displayName).toBe('GAKURIA, MARTIN G');
+    expect(JSON.stringify(res1)).not.toContain('1234567890');
+
+    const res2 = parsePivSubjectCn("CN=O'CONNOR.MARY-JANE.0987654321, OU=USA, O=U.S. Government");
+    expect(res2.status).toBe('success');
+    expect(res2.displayName).toBe("O'CONNOR, MARY-JANE");
+    expect(JSON.stringify(res2)).not.toContain('0987654321');
+
+    const res3 = parsePivSubjectCn('SMITH.JANE.MARIE.1122334455');
+    expect(res3.status).toBe('success');
+    expect(res3.displayName).toBe('SMITH, JANE M');
+  });
+
+  it('safely rejects malformed or non-name PIV subjects', () => {
+    expect(parsePivSubjectCn('').status).toBe('malformed');
+    expect(parsePivSubjectCn('DEVICE-CERT-99412').status).toBe('unsupported');
+  });
+
+  it('parses NDEF Text badge payloads cleanly', () => {
+    const resStructured = parseNfcNdefText('CHECKIN:CONNOR:SARAH:T:1st Cyber Bde');
+    expect(resStructured.status).toBe('success');
+    expect(resStructured.displayName).toBe('CONNOR, SARAH T');
+    expect(resStructured.unit).toBe('1st Cyber Bde');
+
+    const resComma = parseNfcNdefText('VANCE, ELENA K');
+    expect(resComma.status).toBe('success');
+    expect(resComma.displayName).toBe('VANCE, ELENA K');
+
+    const resCac = parseNfcNdefText(createSyntheticCac89String('ALEX', 'RIVERA', 'J', 'N'));
+    expect(resCac.status).toBe('success');
+    expect(resCac.displayName).toBe('RIVERA, ALEX J');
+
+    expect(parseNfcNdefText('https://example.com/random').status).toBe('unsupported');
+  });
+
+  it('handles unsupported contactless card taps without fabricating names', () => {
+    const res = parseNfcCardEvent({
+      kind: 'unsupported_card',
+      readerName: 'Panasonic FZ-M1 Contactless Reader 0',
+      receivedAt: new Date().toISOString(),
+    });
+    expect(res.status).toBe('unsupported');
+    expect(res.displayName).toBeUndefined();
+    expect(res.errorMessage).toContain('Panasonic FZ-M1');
+  });
+});
+
+describe('NfcScanner Component (Panasonic FZ-M1 Integration)', () => {
+  afterEach(() => {
+    delete window.desktopBridge;
+  });
+
+  it('detects FZ-M1 NFC reader, starts listener, and processes tapped PIV/CAC card cleanly', async () => {
+    let cardListener: ((ev: NfcCardEvent) => void) | null = null;
+    const fzReader = {
+      name: 'Panasonic FZ-M1 Contactless NFC 0',
+      isContactless: true,
+      isPanasonicFzM1Match: true,
+      cardPresent: false,
+    };
+
+    const startNfcMock = vi.fn().mockResolvedValue({
+      state: 'listening',
+      readers: [fzReader],
+      selectedReader: fzReader.name,
+      message: 'Listening on 1 PC/SC NFC/Smart Card reader(s).',
+    });
+
+    const mockBridge: DesktopBridgeApi = {
+      isDesktop: true,
+      platform: 'win32',
+      appVersion: '1.0.0',
+      selectScannerExe: vi.fn().mockResolvedValue(null),
+      selectWatchFile: vi.fn().mockResolvedValue(null),
+      detectBundledScanners: vi.fn().mockResolvedValue([]),
+      loadScannerConfig: vi.fn().mockResolvedValue({
+        exePath: '',
+        args: '',
+        watchFilePath: '',
+        clearWatchFileAfterRead: true,
+        watchClipboard: false,
+        clearClipboardAfterRead: true,
+        autoStartOnLaunch: false,
+      }),
+      saveScannerConfig: vi.fn().mockImplementation(async (cfg) => cfg),
+      startExternalScanner: vi.fn().mockResolvedValue({
+        state: 'idle',
+        fileWatcherActive: false,
+        clipboardWatcherActive: false,
+      }),
+      stopExternalScanner: vi.fn().mockResolvedValue({
+        state: 'stopped',
+        fileWatcherActive: false,
+        clipboardWatcherActive: false,
+      }),
+      getExternalScannerStatus: vi.fn().mockResolvedValue({
+        state: 'idle',
+        fileWatcherActive: false,
+        clipboardWatcherActive: false,
+      }),
+      onScanPayload: vi.fn().mockReturnValue(() => {}),
+      onStatusChange: vi.fn().mockReturnValue(() => {}),
+      saveCsvFile: vi.fn().mockResolvedValue({ saved: true }),
+      listNfcReaders: vi.fn().mockResolvedValue([fzReader]),
+      startNfcReader: startNfcMock,
+      stopNfcReader: vi.fn().mockResolvedValue({
+        state: 'idle',
+        readers: [fzReader],
+        selectedReader: fzReader.name,
+      }),
+      getNfcStatus: vi.fn().mockResolvedValue({
+        state: 'idle',
+        readers: [fzReader],
+        selectedReader: fzReader.name,
+      }),
+      onNfcCard: vi.fn().mockImplementation((cb) => {
+        cardListener = cb;
+        return () => {
+          cardListener = null;
+        };
+      }),
+      onNfcStatusChange: vi.fn().mockReturnValue(() => {}),
+    };
+
+    window.desktopBridge = mockBridge;
+
+    const results: BarcodeParseResult[] = [];
+    render(
+      <NfcScanner
+        onScanResult={(res) => results.push(res)}
+        onOpenManualEntry={() => {}}
+        feedbackOptions={{ soundEnabled: true, vibrationEnabled: false }}
+        onToggleFeedback={() => {}}
+        isPaused={false}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/FZ-M1 \/ Contactless Ready/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Start FZ-M1 NFC Listener/i }));
+    await waitFor(() => {
+      expect(startNfcMock).toHaveBeenCalledWith('Panasonic FZ-M1 Contactless NFC 0');
+    });
+
+    expect(cardListener).not.toBeNull();
+    act(() => {
+      cardListener!({
+        kind: 'piv_cn',
+        readerName: 'Panasonic FZ-M1 Contactless NFC 0',
+        subjectCn: 'GAKURIA.MARTIN.G',
+        cardType: 'PIV / CAC (Contactless NFC)',
+        receivedAt: new Date().toISOString(),
+      });
+    });
+
+    await waitFor(() => {
+      expect(results).toHaveLength(1);
+    });
+    expect(results[0].status).toBe('success');
+    expect(results[0].displayName).toBe('GAKURIA, MARTIN G');
+  });
+});

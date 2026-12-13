@@ -92,6 +92,31 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     expect(result.unit).toBe('US Navy');
   });
 
+  it('strips ISO/IEC 15424 AIM Symbology IDs (]L0, ]L1, ]L2) without shifting fixed-width offsets', () => {
+    const fn = 'MARY-JANE'.padEnd(20, ' ');
+    const ln = "O'CONNOR".padEnd(26, ' ');
+    const validCac = `N123456D1234567${fn}${ln}${'0'.repeat(14)}F${'0'.repeat(12)}E`;
+
+    // ]L1 contains '1' right before 'N' — must NOT misread '1' as CAC v1 and shift offsets!
+    const aimWrapped = `]L1${validCac}\r\n`;
+    const result = parseRealCacBarcode(aimWrapped);
+    expect(result.status).toBe('success');
+    expect(result.displayName).toBe("O'CONNOR, MARY-JANE E");
+    expect(result.unit).toBe('US Air Force');
+
+    // Also verify quoted CLI output from an external Windows scanner .exe
+    const cliQuoted = `"${validCac}"\r\n`;
+    const resultQuoted = parseRealCacBarcode(cliQuoted);
+    expect(resultQuoted.status).toBe('success');
+    expect(resultQuoted.displayName).toBe("O'CONNOR, MARY-JANE E");
+  });
+
+  it('detects AIM-prefixed Code 39 back barcode cleanly', () => {
+    const result = parseRealCacBarcode(']A0*112345678901234567*\r\n');
+    expect(result.status).toBe('unsupported');
+    expect(result.rawSymbology).toBe('Code 39 (Back of CAC)');
+  });
+
   it('detects and safely rejects back linear Code 39 barcode (DoD ID only, no name)', () => {
     // 18-character linear barcode typical on the back of CAC cards
     const backBarcode = '112345678901234567';
@@ -152,5 +177,8 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     expect(formatDisplayName('JOHN', 'DOE', 'M')).toBe('DOE, JOHN M');
     expect(formatDisplayName('', 'DOE')).toBe('DOE');
     expect(formatDisplayName('JOHN', '')).toBe('JOHN');
+    // When first name already includes middle initial (e.g. 'MARTIN G')
+    expect(formatDisplayName('MARTIN G', 'GAKURIA')).toBe('GAKURIA, MARTIN G');
+    expect(formatDisplayName('MARTIN G', 'GAKURIA', 'B')).toBe('GAKURIA, MARTIN G');
   });
 });

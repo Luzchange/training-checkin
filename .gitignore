@@ -11,3 +11,4 @@ android/.idea/
 android/*.iml
 android/app/*.iml
 training-checkin.apk
+release/

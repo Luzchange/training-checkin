@@ -184,6 +184,13 @@ export const PrivacySettingsModal: React.FC<PrivacySettingsModalProps> = ({
             Clear All Local Attendance Data
           </button>
         </div>
+
+        <div className="pt-3 border-t border-border text-center space-y-1">
+          <p className="text-xs font-bold text-foreground">Developed by Guru</p>
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
+            Disclaimer: This application does not record any data locally by default. Members must follow their local procedures before using this application.
+          </p>
+        </div>
       </div>
     </div>
   );

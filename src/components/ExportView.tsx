@@ -45,13 +45,23 @@ export const ExportView: React.FC<ExportViewProps> = ({
       setExportSuccessNotice('Export shared successfully via system sheet.');
     } else {
       if (result.error) {
-        setShareError(`System sharing unavailable (${result.error}). Downloading file instead.`);
+        setShareError(`System sharing unavailable (${result.error}). Saving file instead.`);
       }
-      handleDownload();
+      await handleDownload();
     }
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
+    setShareError(null);
+    if (typeof window !== 'undefined' && window.desktopBridge?.saveCsvFile) {
+      const saveResult = await window.desktopBridge.saveCsvFile(filename, csvContent);
+      if (saveResult.saved) {
+        setExportSuccessNotice(`Saved CSV to ${saveResult.filePath || filename}.`);
+      } else if (saveResult.error) {
+        setShareError(`Unable to save CSV: ${saveResult.error}`);
+      }
+      return;
+    }
     downloadAttendanceFile(filename, csvContent);
     setExportSuccessNotice(`Downloaded ${filename} successfully.`);
   };
@@ -254,7 +264,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
         </table>
 
         <div className="mt-8 text-[10px] text-gray-500 text-center border-t border-gray-300 pt-2">
-          Generated locally with Training Check-In &bull; Session ID: {session.id}
+          Generated locally with Check-in &bull; Developed by Guru &bull; Session ID: {session.id}
         </div>
       </div>
     </div>

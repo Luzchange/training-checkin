@@ -1,6 +1,26 @@
-# Training Check-In
+# Check-in (JMAS)
 
-A production-quality, privacy-first, mobile-oriented web application designed to replace paper training sign-in sheets at mass training events by scanning the FRONT barcode of a Common Access Card (CAC) or using manual entry fallback.
+> **Developed by Guru**  
+> **Disclaimer:** This application does not record any data locally (runs in memory only by default unless you explicitly export a file or enable optional local session storage). Members must follow their local procedures before using this application.
+
+A privacy-first attendance check-in application (Windows Portable `.exe`, Android, and Web) supporting **Panasonic Toughpad FZ-M1 NFC** (Windows PC/SC `winscard.dll`), **USB/Bluetooth 2D HID barcode scanners**, **external Windows scanner `.exe` bridges**, **front CAC PDF417 camera scanning**, and manual entry fallback.
+
+## ⬇️ Windows Portable `.exe` Downloads
+
+Download the latest prebuilt Windows `.exe` packages directly from **[GitHub Releases](https://github.com/Luzchange/training-checkin/releases/latest)**:
+- **`Check-in-Portable.exe`** — Single-file portable Windows executable (no administrator install required).
+- **`Check-in-win-x64-unpacked.zip`** — Fast-launch unpacked folder containing `Check-in.exe`.
+
+> **Tip:** To connect an existing local Windows scanner `.exe`, drop it into a `scanner/` folder next to `Check-in-Portable.exe` (auto-detected) or click **Browse** under **External Windows Scanner (.exe) Bridge**.
+
+### Building the Windows Portable `.exe` from Source
+
+```bash
+npm install
+npm run build:win
+```
+
+Outputs `release/Check-in-Portable.exe` and `release/win-unpacked/Check-in.exe`.
 
 ---
 
@@ -43,9 +63,10 @@ A production-quality, privacy-first, mobile-oriented web application designed to
 
 ### The Front Barcode (PDF417) vs. Back Barcode (Code 39)
 * **Front Barcode (Supported):** A stacked 2D **PDF417** barcode containing structured alphanumeric text.
-  * **Supported Format:** DoD ID Barcode Specification (Version 1 & Version N layout, 88 to 89 characters), documented in public DMDC / DoD ID Bar Code SDK Formats.
-  * **Retained Fields:** Cardholder Name (First Name chars 14–33, Last Name chars 34–59, Middle Initial char 88 if Version N).
-  * **Discarded Fields:** PDI (chars 1–6), PDT (char 7), EDIPI / DoD ID (chars 8–13), Date of Birth, Expiration, and Card Serial.
+  * **Supported Format:** DoD ID Barcode Specification (Version 1 & Version N layout, 88 to 89 characters), verified against *DoD ID Bar Code SDK Formats v7.5.0*.
+  * **Retained Fields:** Cardholder Name (First Name chars 15–34, Last Name chars 35–60, Middle Initial char 88 if Version N).
+  * **Discarded Fields:** PDI (chars 1–6), PDT (char 7), EDIPI / DoD ID (chars 8–14), Date of Birth, Expiration, and Card Serial.
+* **Panasonic Toughpad FZ-M1 NFC / Windows PC/SC:** Uses native Windows `winscard.dll` to detect integrated FZ-M1 contactless NFC / PC/SC smart card readers, read PIN-free NIST SP 800-73 PIV/CAC certificates (`5FC101`/`5FC105`) and NFC Forum Type 4 NDEF text badges, and immediately discard numeric EDIPI identifiers before crossing IPC.
 * **Back Barcode (Not Supported for Names):** The linear 1D **Code 39** barcode on the back of the card typically encodes only an EDIPI/personnel number and does not contain the cardholder's name. Operators are instructed to scan the front barcode.
 * **Uncertainty & Fallback:** Variations in newer CAC formats, NextGen cards, or damaged barcodes fail safely with a notification: *"Barcode format not recognized as a verified front CAC barcode. Please use manual entry."* Guessed parsing is never passed off as verified.
 

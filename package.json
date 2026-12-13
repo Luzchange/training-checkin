@@ -2,14 +2,58 @@
   "name": "training-checkin",
   "private": true,
   "version": "1.0.0",
+  "description": "Privacy-first training check-in app with CAC PDF417 parsing, USB/Bluetooth HID scanner support, and external Windows scanner .exe bridge",
+  "author": "Luzchange",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "desktop:start": "npm run build && electron .",
+    "build:win": "npm run build && electron-builder --win portable dir",
     "build:apk": "npm run build && npx cap sync android && cd android && .\\gradlew.bat assembleDebug"
+  },
+  "build": {
+    "appId": "com.luzchange.jmas.checkin",
+    "productName": "Check-in",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "asarUnpack": [
+      "electron/nfcPcscHelper.ps1",
+      "electron/icon.png",
+      "electron/icon.ico"
+    ],
+    "win": {
+      "icon": "electron/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Check-in-Portable.exe"
+    }
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",
@@ -29,6 +73,8 @@
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "jsdom": "^26.0.0",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
