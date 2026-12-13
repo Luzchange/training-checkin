@@ -8,9 +8,9 @@ A privacy-first attendance check-in application (Windows Portable `.exe`, Androi
 ## ⬇️ Windows Installer & Portable `.exe` Downloads
 
 Download the latest prebuilt Windows packages directly from **[GitHub Releases](https://github.com/Luzchange/training-checkin/releases/latest)**:
-- **`Check-in-Setup.exe`** — Full Windows Setup Wizard installer (creates **Desktop & Start Menu shortcuts**, registers in **Windows Installed Apps** with uninstaller, supports **Windows Taskbar Jump Lists**, **System Tray**, persistent window position, and per-user install without requiring admin rights).
-- **`Check-in-Portable.exe`** — Single-file portable Windows executable (zero install required, with built-in one-click **Create Desktop & Start Menu Shortcuts** inside *Windows App & Shortcuts*).
-- **`Check-in-win-x64-unpacked.zip`** — Fast-launch unpacked folder containing `Check-in.exe`.
+- **[`Check-in-Setup.exe`](https://github.com/Luzchange/training-checkin/releases/latest/download/Check-in-Setup.exe)** — Full Windows Setup Wizard installer (creates **Desktop & Start Menu shortcuts**, registers in **Windows Installed Apps** with uninstaller, supports **Windows Taskbar Jump Lists**, **System Tray**, persistent window position, and per-user install without requiring admin rights).
+- **[`Check-in-Portable.exe`](https://github.com/Luzchange/training-checkin/releases/latest/download/Check-in-Portable.exe)** — Single-file portable Windows executable (zero install required, with built-in one-click **Create Desktop & Start Menu Shortcuts** inside *Windows App & Shortcuts*).
+- **[`Check-in-win-x64-unpacked.zip`](https://github.com/Luzchange/training-checkin/releases/latest/download/Check-in-win-x64-unpacked.zip)** — Fast-launch unpacked folder containing `Check-in.exe`.
 
 > **Tip:** To connect an existing local Windows scanner `.exe`, drop it into a `scanner/` folder next to `Check-in-Portable.exe` (auto-detected) or click **Browse** under **External Windows Scanner (.exe) Bridge**.
 
