@@ -87,6 +87,41 @@ const BRANCH_CODE_MAP: Record<string, string> = {
 };
 
 /**
+ * Normalizes documented hardware scanner framing wrappers without shifting fixed-width offsets:
+ * - Strips leading/trailing transmission framing control chars (STX \x02, ETX \x03, EOT \x04, CR, LF, Tab).
+ * - Strips leading spaces (DoD CAC index 0 is always version '1' or 'N', never a space).
+ * - Strips ISO/IEC 15424 AIM Symbology Identifier prefixes (e.g. ]L0-]L5 for PDF417, ]A0-]A7 for Code 39).
+ * - Strips matching outer double-quotes (if emitted by a CLI scanner wrapper) or Code 39 '*' delimiters.
+ * - Preserves internal fixed-width space padding.
+ */
+export function normalizeScannerWrapper(rawPayload: string): string {
+  let normalized = rawPayload
+    .replace(/^[\x02\r\n\t ]+/, '')
+    .replace(/[\x03\x04\r\n\t]+$/, '');
+
+  // Strip surrounding quotes if an external scanner CLI wraps its output
+  if (normalized.length >= 2 && normalized.startsWith('"') && normalized.endsWith('"')) {
+    normalized = normalized.slice(1, -1);
+  }
+
+  // Strip ISO/IEC 15424 AIM Symbology Identifiers (]L0-]L5 = PDF417, ]A0-]A7 = Code 39)
+  // Must occur BEFORE version detection so e.g. ']L1N...' does not misread '1' as CAC v1.
+  normalized = normalized.replace(/^\](?:L[0-5]|A[0-7])/, '');
+
+  // Strip optional Code 39 start/stop asterisks
+  if (normalized.startsWith('*') && normalized.endsWith('*') && normalized.length > 2) {
+    normalized = normalized.substring(1, normalized.length - 1);
+  }
+
+  // If extra trailing spaces extend beyond 89 chars, trim trailing spaces only
+  if (normalized.length > 89 && / +$/.test(normalized)) {
+    normalized = normalized.replace(/ +$/, '');
+  }
+
+  return normalized;
+}
+
+/**
  * DoD CAC Front Barcode Parser
  * Strictly implements DoD ID Bar Code v7.5.0 layout specifications.
  */
@@ -105,16 +140,16 @@ export function parseRealCacBarcode(rawPayload: string): BarcodeParseResult {
     };
   }
 
-  // Strip leading/trailing whitespaces and optional Code 39 start/stop asterisks
-  let trimmed = rawPayload.trim();
-  if (trimmed.startsWith('*') && trimmed.endsWith('*') && trimmed.length > 2) {
-    trimmed = trimmed.substring(1, trimmed.length - 1).trim();
-  }
+  const normalized = normalizeScannerWrapper(rawPayload);
+  const trimmed = normalized.trim();
 
   // 1. Check for standard 88/89-character fixed-width CAC PDF417 format
-  // Also tolerate payloads wrapped with hardware scanner prefixes/suffixes (e.g. STX/ETX or CR/LF)
-  const candidate88 = trimmed.length >= 88 ? trimmed.match(/[1N][A-Za-z0-9+/= ]{87,88}/) : null;
-  const target88 = (trimmed.length === 88 || trimmed.length === 89) ? trimmed : (candidate88 ? candidate88[0] : null);
+  const target88 =
+    normalized.length === 88 || normalized.length === 89
+      ? normalized
+      : trimmed.length === 88 || trimmed.length === 89
+        ? trimmed
+        : null;
 
   if (target88 && (target88.length === 88 || target88.length === 89)) {
     const versionChar = target88.charAt(0);
@@ -279,9 +314,10 @@ export function parseBarcodePayload(rawPayload: string): BarcodeParseResult {
     };
   }
 
-  // If payload matches synthetic demo prefix
-  if (rawPayload.startsWith('SYNTHETIC:') || rawPayload.startsWith('SYNTHETIC_FIXED_89:')) {
-    return parseSyntheticBarcode(rawPayload);
+  // If payload matches synthetic demo prefix (even when wrapped with CR/LF from a scanner)
+  const trimmedStart = rawPayload.trimStart();
+  if (trimmedStart.startsWith('SYNTHETIC:') || trimmedStart.startsWith('SYNTHETIC_FIXED_89:')) {
+    return parseSyntheticBarcode(trimmedStart);
   }
 
   // Otherwise, attempt verified real CAC parser
