@@ -98,9 +98,15 @@ function createWindow() {
     },
   });
 
-  // Allow local camera permission only when user explicitly clicks Start Camera
+  // Allow local camera enumeration & capture permissions when user opens Camera scanner
+  const allowedMediaPermissions = new Set(['media', 'camera', 'videoCapture']);
+  if (typeof session.defaultSession.setPermissionCheckHandler === 'function') {
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+      return allowedMediaPermissions.has(permission);
+    });
+  }
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    if (permission === 'media') {
+    if (allowedMediaPermissions.has(permission)) {
       callback(true);
       return;
     }
