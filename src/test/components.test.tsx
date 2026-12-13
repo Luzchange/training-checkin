@@ -23,6 +23,13 @@ describe('UI Components Integration', () => {
     expect(
       screen.getByText(/Camera images and attendance records are processed locally by this app/i)
     ).toBeInTheDocument();
+    expect(screen.getByText(/Developed by Guru/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/does not record any data locally/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/follow their local procedures before using this application/i)
+    ).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: /Create Training Session/i })
     ).toBeInTheDocument();
