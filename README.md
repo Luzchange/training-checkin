@@ -5,22 +5,23 @@
 
 A privacy-first attendance check-in application (Windows Portable `.exe`, Android, and Web) supporting **back-camera ID scanning** (DoD CAC front PDF417 & Driver's License / State ID back AAMVA PDF417 with rear-camera auto-lock, device picker, HD autofocus/zoom, and still-frame snap decode), **Panasonic Toughpad FZ-M1 NFC** (Windows PC/SC `winscard.dll`), **USB/Bluetooth 2D HID barcode scanners**, **external Windows scanner `.exe` bridges**, and manual entry fallback.
 
-## ⬇️ Windows Portable `.exe` Downloads
+## ⬇️ Windows Installer & Portable `.exe` Downloads
 
-Download the latest prebuilt Windows `.exe` packages directly from **[GitHub Releases](https://github.com/Luzchange/training-checkin/releases/latest)**:
-- **`Check-in-Portable.exe`** — Single-file portable Windows executable (no administrator install required).
+Download the latest prebuilt Windows packages directly from **[GitHub Releases](https://github.com/Luzchange/training-checkin/releases/latest)**:
+- **`Check-in-Setup.exe`** — Full Windows Setup Wizard installer (creates **Desktop & Start Menu shortcuts**, registers in **Windows Installed Apps** with uninstaller, supports **Windows Taskbar Jump Lists**, **System Tray**, persistent window position, and per-user install without requiring admin rights).
+- **`Check-in-Portable.exe`** — Single-file portable Windows executable (zero install required, with built-in one-click **Create Desktop & Start Menu Shortcuts** inside *Windows App & Shortcuts*).
 - **`Check-in-win-x64-unpacked.zip`** — Fast-launch unpacked folder containing `Check-in.exe`.
 
 > **Tip:** To connect an existing local Windows scanner `.exe`, drop it into a `scanner/` folder next to `Check-in-Portable.exe` (auto-detected) or click **Browse** under **External Windows Scanner (.exe) Bridge**.
 
-### Building the Windows Portable `.exe` from Source
+### Building the Windows Installer & Portable `.exe` from Source
 
 ```bash
 npm install
 npm run build:win
 ```
 
-Outputs `release/Check-in-Portable.exe` and `release/win-unpacked/Check-in.exe`.
+Outputs `release/Check-in-Setup.exe` (full Windows NSIS installer), `release/Check-in-Portable.exe` (single-file portable app), and `release/win-unpacked/Check-in.exe`.
 
 ---
 

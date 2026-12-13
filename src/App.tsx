@@ -26,6 +26,8 @@ import { ManualEntryModal } from './components/ManualEntryModal';
 import { AttendanceList } from './components/AttendanceList';
 import { ExportView } from './components/ExportView';
 import { PrivacySettingsModal } from './components/PrivacySettingsModal';
+import { DesktopAppModal } from './components/DesktopAppModal';
+import { DesktopAppInfo, DesktopCommand } from './types/desktop';
 import {
   Moon,
   Sun,
@@ -37,6 +39,7 @@ import {
   Settings,
   Sparkles,
   CheckCircle,
+  Monitor,
 } from 'lucide-react';
 
 type ActiveView = 'welcome' | 'setup' | 'scanner' | 'export';
@@ -65,6 +68,12 @@ export const App: React.FC = () => {
   const [pendingScanResult, setPendingScanResult] = useState<BarcodeParseResult | null>(null);
   const [showManualModal, setShowManualModal] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [showDesktopModal, setShowDesktopModal] = useState(false);
+
+  // Windows Desktop & PWA Install State
+  const [desktopInfo, setDesktopInfo] = useState<DesktopAppInfo | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [pwaInstallPrompt, setPwaInstallPrompt] = useState<any | null>(null);
 
   // Feedback options
   const [feedbackOptions, setFeedbackOptions] = useState<ScanFeedbackOptions>({
@@ -99,6 +108,106 @@ export const App: React.FC = () => {
       saveSessionState(session, attendees);
     }
   }, [session, attendees, storageConfig.persistenceEnabled]);
+
+  // Sync memory-only unsaved attendee guard with Windows Electron close handler
+  useEffect(() => {
+    const bridge = typeof window !== 'undefined' ? window.desktopBridge : undefined;
+    if (!bridge?.setUnsavedAttendeeGuard) return;
+    const unsavedCount =
+      session && !storageConfig.persistenceEnabled ? attendees.length : 0;
+    bridge.setUnsavedAttendeeGuard(unsavedCount).catch(() => {});
+  }, [session, attendees.length, storageConfig.persistenceEnabled]);
+
+  // Load Windows Desktop app info, subscribe to Menu/Tray/JumpList commands & PWA install prompt
+  useEffect(() => {
+    const bridge = typeof window !== 'undefined' ? window.desktopBridge : undefined;
+
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setPwaInstallPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+
+    let unsubCommand = () => {};
+    let unsubShortcut = () => {};
+
+    if (bridge) {
+      bridge.getDesktopAppInfo?.().then(setDesktopInfo).catch(() => {});
+
+      if (bridge.onShortcutInfoUpdated) {
+        unsubShortcut = bridge.onShortcutInfoUpdated((info) => {
+          setDesktopInfo(info);
+        });
+      }
+
+      if (bridge.onDesktopCommand) {
+        unsubCommand = bridge.onDesktopCommand((cmd: DesktopCommand) => {
+          switch (cmd) {
+            case 'new-session':
+              setActiveView('setup');
+              break;
+            case 'open-export':
+              setActiveView((prev) => (session ? 'export' : prev));
+              break;
+            case 'scanner-camera':
+              setScannerMode('camera');
+              setSubTab('scanner');
+              if (!session) setActiveView('setup');
+              else setActiveView('scanner');
+              break;
+            case 'scanner-hardware':
+              setScannerMode('hardware');
+              setSubTab('scanner');
+              if (!session) setActiveView('setup');
+              else setActiveView('scanner');
+              break;
+            case 'scanner-nfc':
+              setScannerMode('nfc');
+              setSubTab('scanner');
+              if (!session) setActiveView('setup');
+              else setActiveView('scanner');
+              break;
+            case 'manual-entry':
+              if (session) setShowManualModal(true);
+              else setActiveView('setup');
+              break;
+            case 'open-desktop-settings':
+              setShowDesktopModal(true);
+              break;
+            case 'open-privacy-settings':
+              setShowPrivacyModal(true);
+              break;
+          }
+        });
+      }
+    }
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      unsubCommand();
+      unsubShortcut();
+    };
+  }, [session]);
+
+  const handleQuickCreateShortcuts = async () => {
+    const bridge = typeof window !== 'undefined' ? window.desktopBridge : undefined;
+    if (!bridge?.createAllShortcuts) return;
+    const res = await bridge.createAllShortcuts();
+    if (res.appInfo) setDesktopInfo(res.appInfo);
+    if (res.ok) {
+      showTemporaryBanner('Added Check-in shortcuts to Windows Desktop & Start Menu.');
+    }
+  };
+
+  const handleTriggerPwaInstall = async () => {
+    if (!pwaInstallPrompt) return;
+    await pwaInstallPrompt.prompt();
+    const choice = await pwaInstallPrompt.userChoice;
+    if (choice?.outcome === 'accepted') {
+      setPwaInstallPrompt(null);
+      showTemporaryBanner('Check-in app installed.');
+    }
+  };
 
   const showTemporaryBanner = (msg: string) => {
     setBannerNotice(msg);
@@ -314,9 +423,14 @@ export const App: React.FC = () => {
               <div className="flex items-center gap-1.5">
                 <span className="font-bold text-sm tracking-tight truncate">Check-in</span>
                 {isDesktopApp && (
-                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 flex-shrink-0">
-                    JMAS • Windows
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowDesktopModal(true)}
+                    title="Windows App & Shortcut Settings"
+                    className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 flex-shrink-0 hover:bg-primary/20 transition-colors cursor-pointer"
+                  >
+                    JMAS &bull; {desktopInfo?.installMode === 'installed' ? 'Installed' : 'Windows'}
+                  </button>
                 )}
               </div>
               {session && activeView !== 'welcome' && activeView !== 'setup' && (
@@ -328,6 +442,17 @@ export const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1">
+            {(isDesktopApp || pwaInstallPrompt) && (
+              <button
+                type="button"
+                onClick={() => setShowDesktopModal(true)}
+                title="Windows App & Shortcuts"
+                aria-label="Open Windows app and shortcut settings"
+                className="btn btn-ghost p-2 text-muted-foreground hover:text-foreground"
+              >
+                <Monitor className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowPrivacyModal(true)}
@@ -368,6 +493,11 @@ export const App: React.FC = () => {
             onTrySyntheticDemo={handleTrySyntheticDemo}
             savedSession={savedSessionState}
             onOpenPrivacySettings={() => setShowPrivacyModal(true)}
+            desktopInfo={desktopInfo}
+            onQuickCreateShortcuts={handleQuickCreateShortcuts}
+            onOpenDesktopSettings={() => setShowDesktopModal(true)}
+            canInstallPwa={Boolean(pwaInstallPrompt)}
+            onInstallPwa={handleTriggerPwaInstall}
           />
         )}
 
@@ -489,7 +619,9 @@ export const App: React.FC = () => {
                           !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
                       }))
                     }
-                    isPaused={Boolean(pendingScanResult || showManualModal || showPrivacyModal)}
+                    isPaused={Boolean(
+                      pendingScanResult || showManualModal || showPrivacyModal || showDesktopModal
+                    )}
                   />
                 ) : scannerMode === 'hardware' ? (
                   <HardwareScanner
@@ -503,7 +635,9 @@ export const App: React.FC = () => {
                           !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
                       }))
                     }
-                    isPaused={Boolean(pendingScanResult || showManualModal || showPrivacyModal)}
+                    isPaused={Boolean(
+                      pendingScanResult || showManualModal || showPrivacyModal || showDesktopModal
+                    )}
                   />
                 ) : (
                   <MobileScanner
@@ -517,7 +651,9 @@ export const App: React.FC = () => {
                           !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
                       }))
                     }
-                    isPaused={Boolean(pendingScanResult || showManualModal || showPrivacyModal)}
+                    isPaused={Boolean(
+                      pendingScanResult || showManualModal || showPrivacyModal || showDesktopModal
+                    )}
                   />
                 )}
               </div>
@@ -601,6 +737,17 @@ export const App: React.FC = () => {
           currentConfig={storageConfig}
           onConfigUpdated={(cfg) => setStorageConfigState(cfg)}
           onClose={() => setShowPrivacyModal(false)}
+        />
+      )}
+
+      {/* Windows App & Shortcuts Modal */}
+      {showDesktopModal && (
+        <DesktopAppModal
+          desktopInfo={desktopInfo}
+          onDesktopInfoChange={setDesktopInfo}
+          pwaInstallPrompt={pwaInstallPrompt}
+          onTriggerPwaInstall={handleTriggerPwaInstall}
+          onClose={() => setShowDesktopModal(false)}
         />
       )}
     </div>

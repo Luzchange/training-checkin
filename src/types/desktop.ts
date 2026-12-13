@@ -1,7 +1,7 @@
 /**
- * Type definitions for the Windows Desktop (Electron) Scanner Bridge.
- * Exposed safely via contextBridge on window.desktopBridge only when running
- * inside the portable Windows .exe shell.
+ * Type definitions for the Windows Desktop (Electron) Shell & Scanner Bridge.
+ * Exposed safely via contextBridge on window.desktopBridge when running
+ * inside the installed or portable Windows Check-in application.
  */
 
 import { NfcCardEvent, NfcReaderInfo, NfcStatus } from '../services/nfcParser';
@@ -42,10 +42,67 @@ export interface SaveCsvResult {
   error?: string;
 }
 
+export interface DesktopAppPrefs {
+  alwaysOnTop: boolean;
+  minimizeToTray: boolean;
+  launchAtLogin: boolean;
+}
+
+export interface DesktopAppInfo {
+  appName: string;
+  appVersion: string;
+  platform: string;
+  installMode: 'installed' | 'portable';
+  exePath: string;
+  desktopShortcutExists: boolean;
+  startMenuShortcutExists: boolean;
+  desktopShortcutPath: string;
+  startMenuShortcutPath: string;
+  isMaximized: boolean;
+  isFullScreen: boolean;
+  prefs: DesktopAppPrefs;
+}
+
+export interface ShortcutCreationResult {
+  ok: boolean;
+  shortcutPath?: string;
+  location?: 'desktop' | 'startMenu';
+  error?: string;
+  appInfo: DesktopAppInfo;
+}
+
+export interface AllShortcutsResult {
+  ok: boolean;
+  desktop: { ok: boolean; shortcutPath?: string; error?: string };
+  startMenu: { ok: boolean; shortcutPath?: string; error?: string };
+  appInfo: DesktopAppInfo;
+}
+
+export type DesktopCommand =
+  | 'new-session'
+  | 'open-export'
+  | 'scanner-camera'
+  | 'scanner-hardware'
+  | 'scanner-nfc'
+  | 'manual-entry'
+  | 'open-desktop-settings'
+  | 'open-privacy-settings';
+
 export interface DesktopBridgeApi {
   isDesktop: true;
   platform: string;
   appVersion: string;
+
+  // Windows App Integration, Shortcuts & Preferences
+  getDesktopAppInfo?: () => Promise<DesktopAppInfo>;
+  createShortcut?: (location: 'desktop' | 'startMenu') => Promise<ShortcutCreationResult>;
+  createAllShortcuts?: () => Promise<AllShortcutsResult>;
+  updateDesktopPrefs?: (prefs: Partial<DesktopAppPrefs>) => Promise<DesktopAppInfo>;
+  toggleFullScreen?: () => Promise<DesktopAppInfo>;
+  setUnsavedAttendeeGuard?: (count: number) => Promise<boolean>;
+  onDesktopCommand?: (callback: (command: DesktopCommand) => void) => () => void;
+  onShortcutInfoUpdated?: (callback: (info: DesktopAppInfo) => void) => () => void;
+
   selectScannerExe: () => Promise<string | null>;
   selectWatchFile: () => Promise<string | null>;
   detectBundledScanners: () => Promise<string[]>;

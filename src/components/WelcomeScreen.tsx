@@ -1,6 +1,7 @@
 import React from 'react';
-import { AlertTriangle, ArrowRight, Play, Database, Info } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Play, Database, Info, Monitor, Check, Download } from 'lucide-react';
 import { SavedSessionState } from '../types';
+import { DesktopAppInfo } from '../types/desktop';
 import jmasLogo from '../assets/jmas-spartan-logo.png';
 
 interface WelcomeScreenProps {
@@ -9,6 +10,11 @@ interface WelcomeScreenProps {
   onTrySyntheticDemo: () => void;
   savedSession: SavedSessionState | null;
   onOpenPrivacySettings: () => void;
+  desktopInfo?: DesktopAppInfo | null;
+  onQuickCreateShortcuts?: () => void;
+  onOpenDesktopSettings?: () => void;
+  canInstallPwa?: boolean;
+  onInstallPwa?: () => void;
 }
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
@@ -17,6 +23,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onTrySyntheticDemo,
   savedSession,
   onOpenPrivacySettings,
+  desktopInfo,
+  onQuickCreateShortcuts,
+  onOpenDesktopSettings,
+  canInstallPwa,
+  onInstallPwa,
 }) => {
   return (
     <div className="welcome-screen space-y-6">
@@ -84,6 +95,73 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           <span>Try Synthetic Demo (No Real Cards)</span>
         </button>
       </div>
+
+      {/* Windows Native App / Shortcut Quick Card */}
+      {desktopInfo && (
+        <div className="p-4 rounded-xl border border-primary/25 bg-primary/5 text-xs space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold text-foreground">
+              <Monitor className="w-4 h-4 text-primary flex-shrink-0" />
+              <span>
+                {desktopInfo.installMode === 'installed'
+                  ? 'Windows Installed Application'
+                  : 'Windows Portable Application'}
+              </span>
+            </div>
+            {desktopInfo.desktopShortcutExists && desktopInfo.startMenuShortcutExists && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                <Check className="w-3 h-3" />
+                Shortcuts Active
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {(!desktopInfo.desktopShortcutExists || !desktopInfo.startMenuShortcutExists) &&
+            onQuickCreateShortcuts ? (
+              <button
+                type="button"
+                onClick={onQuickCreateShortcuts}
+                className="btn btn-primary text-xs px-3 py-1.5 font-semibold"
+              >
+                Create Desktop &amp; Start Menu Shortcuts
+              </button>
+            ) : (
+              <span className="text-muted-foreground">
+                Pinned to Windows Desktop &amp; Start Menu
+              </span>
+            )}
+
+            {onOpenDesktopSettings && (
+              <button
+                type="button"
+                onClick={onOpenDesktopSettings}
+                className="text-primary hover:underline font-medium"
+              >
+                Windows App &amp; Kiosk Options
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!desktopInfo && canInstallPwa && onInstallPwa && (
+        <div className="p-3.5 rounded-xl border border-primary/25 bg-primary/5 flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <Download className="w-4 h-4 text-primary flex-shrink-0" />
+            <span className="text-foreground font-medium">
+              Install Check-in as a standalone Windows app shortcut
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onInstallPwa}
+            className="btn btn-primary text-xs px-3 py-1.5 font-semibold flex-shrink-0"
+          >
+            Install App
+          </button>
+        </div>
+      )}
 
       {/* Privacy Guarantee Card */}
       <div className="p-4 rounded-xl border border-border bg-card text-card-foreground text-xs space-y-2">

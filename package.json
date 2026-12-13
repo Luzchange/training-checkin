@@ -1,9 +1,10 @@
 {
   "name": "training-checkin",
   "private": true,
-  "version": "1.0.0",
-  "description": "Privacy-first training check-in app with CAC PDF417 parsing, USB/Bluetooth HID scanner support, and external Windows scanner .exe bridge",
-  "author": "Luzchange",
+  "version": "1.1.0",
+  "description": "Privacy-first attendance check-in app (Check-in / JMAS) with Back-Camera ID scanning (CAC & State ID), Panasonic FZ-M1 NFC, USB/HID barcode support, and external Windows scanner .exe bridge",
+  "author": "Guru",
+  "homepage": "https://github.com/Luzchange/training-checkin",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -13,7 +14,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "desktop:start": "npm run build && electron .",
-    "build:win": "npm run build && electron-builder --win portable dir",
+    "build:win": "npm run build && electron-builder --win nsis portable dir",
+    "build:win:installer": "npm run build && electron-builder --win nsis",
     "build:apk": "npm run build && npx cap sync android && cd android && .\\gradlew.bat assembleDebug"
   },
   "build": {
@@ -35,8 +37,15 @@
     ],
     "win": {
       "icon": "electron/icon.ico",
-      "signAndEditExecutable": false,
+      "signExecutable": false,
+      "requestedExecutionLevel": "asInvoker",
       "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
         {
           "target": "portable",
           "arch": [
@@ -50,6 +59,21 @@
           ]
         }
       ]
+    },
+    "nsis": {
+      "artifactName": "Check-in-Setup.exe",
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Check-in",
+      "uninstallDisplayName": "Check-in (JMAS)",
+      "installerIcon": "electron/icon.ico",
+      "uninstallerIcon": "electron/icon.ico",
+      "installerHeaderIcon": "electron/icon.ico",
+      "runAfterFinish": true
     },
     "portable": {
       "artifactName": "Check-in-Portable.exe"

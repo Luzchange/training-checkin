@@ -1,0 +1,18 @@
+{
+  "name": "Check-in (JMAS)",
+  "short_name": "Check-in",
+  "description": "Privacy-first attendance check-in with Back-Camera ID scanning (CAC & State ID), Panasonic FZ-M1 NFC, and USB barcode support.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "./favicon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

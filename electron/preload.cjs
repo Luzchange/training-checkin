@@ -3,7 +3,29 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('desktopBridge', {
   isDesktop: true,
   platform: process.platform,
-  appVersion: '1.0.0',
+  appVersion: '1.1.0',
+
+  // Windows App Integration, Shortcuts & Window Preferences
+  getDesktopAppInfo: () => ipcRenderer.invoke('desktop:get-app-info'),
+  createShortcut: (location) => ipcRenderer.invoke('desktop:create-shortcut', location),
+  createAllShortcuts: () => ipcRenderer.invoke('desktop:create-all-shortcuts'),
+  updateDesktopPrefs: (prefs) => ipcRenderer.invoke('desktop:update-prefs', prefs),
+  toggleFullScreen: () => ipcRenderer.invoke('desktop:toggle-fullscreen'),
+  setUnsavedAttendeeGuard: (count) => ipcRenderer.invoke('desktop:set-unsaved-guard', count),
+
+  onDesktopCommand: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, command) => callback(command);
+    ipcRenderer.on('desktop:command', listener);
+    return () => ipcRenderer.removeListener('desktop:command', listener);
+  },
+
+  onShortcutInfoUpdated: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, info) => callback(info);
+    ipcRenderer.on('desktop:shortcut-updated', listener);
+    return () => ipcRenderer.removeListener('desktop:shortcut-updated', listener);
+  },
 
   selectScannerExe: () => ipcRenderer.invoke('scanner:select-exe'),
   selectWatchFile: () => ipcRenderer.invoke('scanner:select-watch-file'),
