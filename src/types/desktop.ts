@@ -4,6 +4,8 @@
  * inside the portable Windows .exe shell.
  */
 
+import { NfcCardEvent, NfcReaderInfo, NfcStatus } from '../services/nfcParser';
+
 export type ExternalScannerState = 'idle' | 'running' | 'stopped' | 'error';
 
 export interface ExternalScannerConfig {
@@ -55,6 +57,14 @@ export interface DesktopBridgeApi {
   onScanPayload: (callback: (event: DesktopScanEvent) => void) => () => void;
   onStatusChange: (callback: (status: ExternalScannerStatus) => void) => () => void;
   saveCsvFile: (defaultFilename: string, csvContent: string) => Promise<SaveCsvResult>;
+
+  // Panasonic FZ-M1 / Windows PC/SC NFC Reader Bridge
+  listNfcReaders: () => Promise<NfcReaderInfo[]>;
+  startNfcReader: (readerFilter?: string) => Promise<NfcStatus>;
+  stopNfcReader: () => Promise<NfcStatus>;
+  getNfcStatus: () => Promise<NfcStatus>;
+  onNfcCard: (callback: (event: NfcCardEvent) => void) => () => void;
+  onNfcStatusChange: (callback: (status: NfcStatus) => void) => () => void;
 }
 
 declare global {

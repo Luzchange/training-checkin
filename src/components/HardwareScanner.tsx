@@ -500,7 +500,7 @@ export const HardwareScanner: React.FC<HardwareScannerProps> = ({
               <div className="mt-3 p-3 rounded-lg bg-muted/50 border border-border/50 text-xs text-muted-foreground space-y-1.5 leading-relaxed">
                 <p className="font-semibold text-foreground">Running in Web Browser Mode</p>
                 <p>
-                  USB / Bluetooth keyboard-wedge scanners work directly in this browser using the scanner box above. To launch a local Windows scanner <code>.exe</code>, capture its stdout, or watch a local scan output file, launch the portable <strong>Training Check-In.exe</strong> desktop app.
+                  USB / Bluetooth keyboard-wedge scanners work directly in this browser using the scanner box above. To launch a local Windows scanner <code>.exe</code>, capture its stdout, or watch a local scan output file, launch the portable <strong>Check-in-Portable.exe</strong> desktop app.
                 </p>
               </div>
             ) : (
@@ -554,7 +554,7 @@ export const HardwareScanner: React.FC<HardwareScannerProps> = ({
                     </button>
                   </div>
                   <p className="text-[11px] text-muted-foreground">
-                    Each stdout line emitted by the `.exe` is automatically parsed as a scan (or leave running as a keyboard-wedge app).
+                    Each stdout line emitted by the <code>.exe</code> is automatically parsed as a scan (or leave running as a keyboard-wedge app).
                   </p>
                 </div>
 

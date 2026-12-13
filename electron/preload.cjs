@@ -30,4 +30,24 @@ contextBridge.exposeInMainWorld('desktopBridge', {
 
   saveCsvFile: (defaultFilename, csvContent) =>
     ipcRenderer.invoke('export:save-csv', { defaultFilename, csvContent }),
+
+  // Panasonic Toughpad FZ-M1 / Windows PC/SC NFC Reader Bridge
+  listNfcReaders: () => ipcRenderer.invoke('nfc:list-readers'),
+  startNfcReader: (readerFilter) => ipcRenderer.invoke('nfc:start', readerFilter || ''),
+  stopNfcReader: () => ipcRenderer.invoke('nfc:stop'),
+  getNfcStatus: () => ipcRenderer.invoke('nfc:status'),
+
+  onNfcCard: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, cardEvent) => callback(cardEvent);
+    ipcRenderer.on('nfc:card', listener);
+    return () => ipcRenderer.removeListener('nfc:card', listener);
+  },
+
+  onNfcStatusChange: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('nfc:status-changed', listener);
+    return () => ipcRenderer.removeListener('nfc:status-changed', listener);
+  },
 });

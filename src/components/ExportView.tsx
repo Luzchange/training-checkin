@@ -264,7 +264,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
         </table>
 
         <div className="mt-8 text-[10px] text-gray-500 text-center border-t border-gray-300 pt-2">
-          Generated locally with Training Check-In &bull; Session ID: {session.id}
+          Generated locally with Check-in &bull; Session ID: {session.id}
         </div>
       </div>
     </div>

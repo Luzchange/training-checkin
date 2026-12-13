@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const { app, BrowserWindow, ipcMain, dialog, clipboard, Menu, session } = require('electron');
 const { ExternalScannerBridge, detectBundledScanners } = require('./scannerBridge.cjs');
+const { PcscNfcBridge } = require('./nfcBridge.cjs');
 
 const DEFAULT_CONFIG = {
   exePath: '',
@@ -15,6 +16,7 @@ const DEFAULT_CONFIG = {
 
 let mainWindow = null;
 let scannerBridge = null;
+let nfcBridge = null;
 
 function getConfigFilePath() {
   return path.join(app.getPath('userData'), 'scanner-bridge-config.json');
@@ -77,12 +79,15 @@ function getPortableSearchDirs() {
 }
 
 function createWindow() {
+  const unpackedIcon = path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), 'icon.png');
+  const iconPath = fs.existsSync(unpackedIcon) ? unpackedIcon : path.join(__dirname, 'icon.png');
   mainWindow = new BrowserWindow({
     width: 920,
     height: 820,
     minWidth: 380,
     minHeight: 600,
-    title: 'Training Check-In',
+    title: 'Check-in',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -180,6 +185,35 @@ function setupIpc() {
       }
     },
     clipboardProvider: clipboard,
+  });
+
+  nfcBridge = new PcscNfcBridge({
+    onCardEvent: (cardEvent) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('nfc:card', cardEvent);
+      }
+    },
+    onStatusChange: (status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('nfc:status-changed', status);
+      }
+    },
+  });
+
+  ipcMain.handle('nfc:list-readers', async () => {
+    return nfcBridge.listReaders();
+  });
+
+  ipcMain.handle('nfc:start', async (_event, readerFilter) => {
+    return nfcBridge.start(typeof readerFilter === 'string' ? readerFilter : '');
+  });
+
+  ipcMain.handle('nfc:stop', async () => {
+    return nfcBridge.stop();
+  });
+
+  ipcMain.handle('nfc:status', () => {
+    return nfcBridge.getStatus();
   });
 
   ipcMain.handle('scanner:select-exe', async () => {
@@ -282,11 +316,17 @@ if (!gotSingleInstanceLock) {
     if (scannerBridge) {
       await scannerBridge.stop();
     }
+    if (nfcBridge) {
+      await nfcBridge.stop();
+    }
   });
 
   app.on('window-all-closed', async () => {
     if (scannerBridge) {
       await scannerBridge.stop();
+    }
+    if (nfcBridge) {
+      await nfcBridge.stop();
     }
     if (process.platform !== 'darwin') {
       app.quit();

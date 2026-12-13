@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, ArrowRight, Play, Database, Info } from 'lucide-react';
 import { SavedSessionState } from '../types';
+import jmasLogo from '../assets/jmas-spartan-logo.png';
 
 interface WelcomeScreenProps {
   onCreateSession: () => void;
@@ -31,12 +32,16 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       </div>
 
       <div className="text-center py-4">
-        <div className="inline-flex p-3.5 rounded-2xl bg-primary/10 text-primary mb-3 text-4xl shadow-xs">
-          🪪
+        <div className="inline-flex items-center justify-center mb-3">
+          <img
+            src={jmasLogo}
+            alt="JMAS Spartan Check-in Logo"
+            className="w-24 h-24 rounded-full shadow-md select-none"
+          />
         </div>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">Training Check-In</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">Check-in</h1>
         <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
-          Fast, privacy-first mobile sign-in roster for mass training events.
+          Fast, privacy-first attendance check-in for CAC barcode, Panasonic FZ-M1 NFC, and USB scanners.
         </p>
       </div>
 

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { parseBarcodePayload } from '../services/barcodeParser';
 import { BarcodeParseResult, ScanFeedbackOptions } from '../types';
+import jmasLogo from '../assets/jmas-spartan-logo.png';
 
 interface MobileScannerProps {
   onScanResult: (result: BarcodeParseResult) => void;
@@ -326,7 +327,7 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
             {/* Reticle / Target Overlay */}
             <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-between p-4">
               <div className="bg-black/70 backdrop-blur-sm text-white px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 shadow">
-                <span>🪪</span>
+                <img src={jmasLogo} alt="" className="w-4 h-4 rounded-full" />
                 <span>Scan FRONT barcode (PDF417)</span>
               </div>
 
@@ -346,9 +347,11 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
           </>
         ) : (
           <div className="text-center p-6 text-muted-foreground flex flex-col items-center justify-center w-full">
-            <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mb-3 text-3xl shadow-sm">
-              🪪
-            </div>
+            <img
+              src={jmasLogo}
+              alt="JMAS Check-in"
+              className="w-16 h-16 rounded-full mb-3 shadow-sm select-none"
+            />
             <p className="text-sm font-semibold text-foreground">Camera is Inactive</p>
             <p className="text-xs text-muted-foreground mt-1 max-w-[240px] leading-relaxed">
               Tap Start below to activate camera and scan the front PDF417 card barcode

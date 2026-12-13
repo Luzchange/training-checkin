@@ -164,6 +164,12 @@ describe('HardwareScanner Component', () => {
       }),
       onStatusChange: vi.fn().mockReturnValue(() => {}),
       saveCsvFile: vi.fn().mockResolvedValue({ saved: true }),
+      listNfcReaders: vi.fn().mockResolvedValue([]),
+      startNfcReader: vi.fn().mockResolvedValue({ state: 'listening', readers: [], selectedReader: '' }),
+      stopNfcReader: vi.fn().mockResolvedValue({ state: 'idle', readers: [], selectedReader: '' }),
+      getNfcStatus: vi.fn().mockResolvedValue({ state: 'idle', readers: [], selectedReader: '' }),
+      onNfcCard: vi.fn().mockReturnValue(() => {}),
+      onNfcStatusChange: vi.fn().mockReturnValue(() => {}),
     };
 
     window.desktopBridge = mockBridge;

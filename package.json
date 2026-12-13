@@ -17,8 +17,8 @@
     "build:apk": "npm run build && npx cap sync android && cd android && .\\gradlew.bat assembleDebug"
   },
   "build": {
-    "appId": "com.luzchange.trainingcheckin",
-    "productName": "Training Check-In",
+    "appId": "com.luzchange.jmas.checkin",
+    "productName": "Check-in",
     "directories": {
       "output": "release"
     },
@@ -28,7 +28,13 @@
       "package.json",
       "!node_modules/**/*"
     ],
+    "asarUnpack": [
+      "electron/nfcPcscHelper.ps1",
+      "electron/icon.png",
+      "electron/icon.ico"
+    ],
     "win": {
+      "icon": "electron/icon.ico",
       "signAndEditExecutable": false,
       "target": [
         {
@@ -46,7 +52,7 @@
       ]
     },
     "portable": {
-      "artifactName": "Training-Check-In-Portable.exe"
+      "artifactName": "Check-in-Portable.exe"
     }
   },
   "dependencies": {

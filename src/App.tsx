@@ -19,7 +19,9 @@ import { WelcomeScreen } from './components/WelcomeScreen';
 import { SessionSetup } from './components/SessionSetup';
 import { MobileScanner } from './components/MobileScanner';
 import { HardwareScanner } from './components/HardwareScanner';
+import { NfcScanner } from './components/NfcScanner';
 import { ScanConfirmationModal } from './components/ScanConfirmationModal';
+import jmasLogo from './assets/jmas-spartan-logo.png';
 import { ManualEntryModal } from './components/ManualEntryModal';
 import { AttendanceList } from './components/AttendanceList';
 import { ExportView } from './components/ExportView';
@@ -30,6 +32,7 @@ import {
   Users,
   Camera,
   Usb,
+  Nfc,
   FileDown,
   Settings,
   Sparkles,
@@ -54,7 +57,7 @@ export const App: React.FC = () => {
   const isDesktopApp = Boolean(typeof window !== 'undefined' && window.desktopBridge?.isDesktop);
   const [activeView, setActiveView] = useState<ActiveView>('welcome');
   const [subTab, setSubTab] = useState<'scanner' | 'roster'>('scanner');
-  const [scannerMode, setScannerMode] = useState<'hardware' | 'camera'>(() =>
+  const [scannerMode, setScannerMode] = useState<'nfc' | 'hardware' | 'camera'>(() =>
     typeof window !== 'undefined' && window.desktopBridge?.isDesktop ? 'hardware' : 'camera'
   );
 
@@ -302,15 +305,17 @@ export const App: React.FC = () => {
       <header className="sticky top-0 z-30 bg-card/90 backdrop-blur-md border-b border-border px-4 py-3 shadow-xs">
         <div className="max-w-md md:max-w-xl mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center text-lg select-none flex-shrink-0">
-              🪪
-            </div>
+            <img
+              src={jmasLogo}
+              alt="JMAS Spartan Check-in"
+              className="w-9 h-9 rounded-full select-none flex-shrink-0 shadow-xs"
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="font-bold text-sm tracking-tight truncate">Training Check-In</span>
+                <span className="font-bold text-sm tracking-tight truncate">Check-in</span>
                 {isDesktopApp && (
                   <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 flex-shrink-0">
-                    Windows
+                    JMAS • Windows
                   </span>
                 )}
               </div>
@@ -421,43 +426,71 @@ export const App: React.FC = () => {
             {/* View Sub-tabs */}
             {subTab === 'scanner' ? (
               <div className="space-y-3">
-                {/* Scanner Input Source Selector (USB/External .exe vs Camera) */}
+                {/* Scanner Input Source Selector (FZ-M1 NFC vs USB/.exe vs Camera) */}
                 <div
-                  className="grid grid-cols-2 p-1 rounded-xl bg-muted/60 border border-border"
+                  className="grid grid-cols-3 p-1 rounded-xl bg-muted/60 border border-border gap-1"
                   role="tablist"
                   aria-label="Scanner input mode"
                 >
                   <button
                     type="button"
                     role="tab"
+                    aria-selected={scannerMode === 'nfc'}
+                    onClick={() => setScannerMode('nfc')}
+                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      scannerMode === 'nfc'
+                        ? 'bg-card text-foreground shadow-xs font-semibold'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <Nfc className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">FZ-M1 NFC</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
                     aria-selected={scannerMode === 'hardware'}
                     onClick={() => setScannerMode('hardware')}
-                    className={`py-1.5 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       scannerMode === 'hardware'
                         ? 'bg-card text-foreground shadow-xs font-semibold'
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    <Usb className="w-3.5 h-3.5" />
-                    <span>USB / .exe Scanner</span>
+                    <Usb className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">USB / .exe</span>
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={scannerMode === 'camera'}
                     onClick={() => setScannerMode('camera')}
-                    className={`py-1.5 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       scannerMode === 'camera'
                         ? 'bg-card text-foreground shadow-xs font-semibold'
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>Camera</span>
+                    <Camera className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">Camera</span>
                   </button>
                 </div>
 
-                {scannerMode === 'hardware' ? (
+                {scannerMode === 'nfc' ? (
+                  <NfcScanner
+                    onScanResult={handleBarcodeScanned}
+                    onOpenManualEntry={() => setShowManualModal(true)}
+                    feedbackOptions={feedbackOptions}
+                    onToggleFeedback={(type) =>
+                      setFeedbackOptions((prev) => ({
+                        ...prev,
+                        [type === 'sound' ? 'soundEnabled' : 'vibrationEnabled']:
+                          !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
+                      }))
+                    }
+                    isPaused={Boolean(pendingScanResult || showManualModal || showPrivacyModal)}
+                  />
+                ) : scannerMode === 'hardware' ? (
                   <HardwareScanner
                     onScanResult={handleBarcodeScanned}
                     onOpenManualEntry={() => setShowManualModal(true)}
