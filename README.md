@@ -3,7 +3,7 @@
 > **Developed by Guru**  
 > **Disclaimer:** This application does not record any data locally (runs in memory only by default unless you explicitly export a file or enable optional local session storage). Members must follow their local procedures before using this application.
 
-A privacy-first attendance check-in application (Windows Portable `.exe`, Android, and Web) supporting **Panasonic Toughpad FZ-M1 NFC** (Windows PC/SC `winscard.dll`), **USB/Bluetooth 2D HID barcode scanners**, **external Windows scanner `.exe` bridges**, **front CAC PDF417 camera scanning**, and manual entry fallback.
+A privacy-first attendance check-in application (Windows Portable `.exe`, Android, and Web) supporting **back-camera ID scanning** (DoD CAC front PDF417 & Driver's License / State ID back AAMVA PDF417 with rear-camera auto-lock, device picker, HD autofocus/zoom, and still-frame snap decode), **Panasonic Toughpad FZ-M1 NFC** (Windows PC/SC `winscard.dll`), **USB/Bluetooth 2D HID barcode scanners**, **external Windows scanner `.exe` bridges**, and manual entry fallback.
 
 ## ⬇️ Windows Portable `.exe` Downloads
 
@@ -61,11 +61,15 @@ Outputs `release/Check-in-Portable.exe` and `release/win-unpacked/Check-in.exe`.
 
 ## 🔍 Barcode Symbology & Parser Specifications
 
-### The Front Barcode (PDF417) vs. Back Barcode (Code 39)
-* **Front Barcode (Supported):** A stacked 2D **PDF417** barcode containing structured alphanumeric text.
+### Supported ID Barcodes & Back-Camera Scanning
+* **DoD CAC Front Barcode (Supported):** A stacked 2D **PDF417** barcode containing structured alphanumeric text.
   * **Supported Format:** DoD ID Barcode Specification (Version 1 & Version N layout, 88 to 89 characters), verified against *DoD ID Bar Code SDK Formats v7.5.0*.
-  * **Retained Fields:** Cardholder Name (First Name chars 15–34, Last Name chars 35–60, Middle Initial char 88 if Version N).
+  * **Retained Fields:** Cardholder Name (First Name chars 15–34, Last Name chars 35–60, Middle Initial char 88 if Version N) and optional Branch of Service.
   * **Discarded Fields:** PDI (chars 1–6), PDT (char 7), EDIPI / DoD ID (chars 8–14), Date of Birth, Expiration, and Card Serial.
+* **Driver's License / State ID Back Barcode (Supported):** Standard **AAMVA CDS (v1–v10) PDF417** 2D barcode on the back of US/Canadian State IDs and Driver's Licenses.
+  * **Retained Fields:** Cardholder Family Name (`DCS`/`DAB`), First/Given Name (`DAC`/`DCT`/`DAA`), and Middle Initial (`DAD`).
+  * **Discarded Fields:** License/ID Number (`DAQ`), Date of Birth (`DBB`), Street Address (`DAG`), and all other PII fields.
+* **Back Camera Auto-Lock & Multi-Pass Decode:** Automatically targets the rear/back camera on Windows tablets (Toughpad FZ-M1, Surface, etc.) and mobile devices at Full HD (`1920x1080`), filters out Windows Hello IR sensors, provides an explicit camera dropdown, continuous autofocus, hardware zoom slider, and a **Snap ID** high-contrast still-frame decoder.
 * **Panasonic Toughpad FZ-M1 NFC / Windows PC/SC:** Uses native Windows `winscard.dll` to detect integrated FZ-M1 contactless NFC / PC/SC smart card readers, read PIN-free NIST SP 800-73 PIV/CAC certificates (`5FC101`/`5FC105`) and NFC Forum Type 4 NDEF text badges, and immediately discard numeric EDIPI identifiers before crossing IPC.
 * **Back Barcode (Not Supported for Names):** The linear 1D **Code 39** barcode on the back of the card typically encodes only an EDIPI/personnel number and does not contain the cardholder's name. Operators are instructed to scan the front barcode.
 * **Uncertainty & Fallback:** Variations in newer CAC formats, NextGen cards, or damaged barcodes fail safely with a notification: *"Barcode format not recognized as a verified front CAC barcode. Please use manual entry."* Guessed parsing is never passed off as verified.

@@ -41,7 +41,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-foreground">Check-in</h1>
         <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
-          Fast, privacy-first attendance check-in for CAC barcode, Panasonic FZ-M1 NFC, and USB scanners.
+          Fast, privacy-first attendance check-in via back-camera ID scan (CAC &amp; State ID), Panasonic FZ-M1 NFC, and USB scanners.
         </p>
       </div>
 

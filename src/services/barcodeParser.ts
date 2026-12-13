@@ -75,6 +75,124 @@ export function formatDisplayName(first: string, last: string, middleInitial?: s
 }
 
 /**
+ * Strips AAMVA placeholder tokens ("NONE", "N/A") used by jurisdictions when a name part
+ * (most commonly middle name `DADNONE`) is absent.
+ */
+function cleanAamvaNameValue(raw: string): string {
+  const cleaned = cleanString(raw).replace(/\$/g, ' ').trim();
+  if (/^(NONE|N\/A|NA|NULL|UNAVAILABLE)$/i.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
+}
+
+/**
+ * Parses AAMVA CDS (v1–v10) PDF417 Driver's License / State ID barcodes.
+ * Extracts ONLY cardholder name fields (`DCS`/`DAB`, `DAC`, `DAD`, `DCT`, `DAA`),
+ * strictly discarding license numbers (`DAQ`), DOB (`DBB`), addresses (`DAG`), and all other PII.
+ */
+export function parseAamvaIdBarcode(rawPayload: string): BarcodeParseResult | null {
+  const hasAnsiHeader = /ANSI\s+\d{6}/i.test(rawPayload) || rawPayload.includes('@\n') || rawPayload.includes('@\r');
+  const lines = rawPayload.split(/[\r\n\x1c\x1d\x1e]+/);
+
+  const fields: Record<string, string> = {};
+  for (const rawLine of lines) {
+    let line = rawLine.trim();
+    if (!line) continue;
+
+    // The first data element frequently sits directly at the tail of the ANSI header
+    // right after the "DL" or "ID" subfile designator (e.g., "...DLDAQ12345" or "DLDCSADAMS").
+    const ansiSubfileMatch = line.match(/ANSI\s+\d+.*?(?:DL|ID)(D[A-Z]{2}.*)$/i);
+    if (ansiSubfileMatch) {
+      line = ansiSubfileMatch[1];
+    } else if (/^(?:DL|ID)D[A-Z]{2}/.test(line)) {
+      line = line.slice(2);
+    }
+
+    if (/^D[A-Z]{2}/.test(line)) {
+      const code = line.slice(0, 3).toUpperCase();
+      const value = line.slice(3);
+      // Retain first occurrence of only name-related AAMVA element IDs; ignore PII fields
+      if (
+        (code === 'DCS' ||
+          code === 'DAB' ||
+          code === 'DAC' ||
+          code === 'DAD' ||
+          code === 'DCT' ||
+          code === 'DAA') &&
+        fields[code] === undefined
+      ) {
+        fields[code] = value;
+      }
+    }
+  }
+
+  const hasStructuredNameElements =
+    Boolean(fields.DCS || fields.DAB) && Boolean(fields.DAC || fields.DCT);
+  const hasLegacyFullName = hasAnsiHeader && Boolean(fields.DAA);
+
+  if (!hasAnsiHeader && !hasStructuredNameElements && !hasLegacyFullName) {
+    return null;
+  }
+
+  let lastName = cleanAamvaNameValue(fields.DCS || fields.DAB || '');
+  let firstName = cleanAamvaNameValue(fields.DAC || '');
+  let middleName = cleanAamvaNameValue(fields.DAD || '');
+
+  // AAMVA v2/v3 `DCT` encodes combined Given Names (e.g., "JOHN QUINCY" or "JOHN,QUINCY")
+  if (!firstName && fields.DCT) {
+    const given = cleanAamvaNameValue(fields.DCT.replace(/,/g, ' '));
+    const parts = given.split(/\s+/).filter(Boolean);
+    if (parts.length > 0) {
+      firstName = parts[0];
+      if (!middleName && parts.length > 1) {
+        middleName = parts[1];
+      }
+    }
+  }
+
+  // AAMVA v1 `DAA` encodes Full Driver Name (typically "LAST,FIRST,MIDDLE" or "LAST$FIRST$MIDDLE")
+  if ((!lastName || !firstName) && fields.DAA) {
+    const daaRaw = cleanString(fields.DAA);
+    if (daaRaw.includes(',') || daaRaw.includes('$')) {
+      const parts = daaRaw
+        .split(/[,$]+/)
+        .map((p) => cleanAamvaNameValue(p))
+        .filter(Boolean);
+      if (parts.length >= 2) {
+        lastName = lastName || parts[0];
+        firstName = firstName || parts[1];
+        if (!middleName && parts[2]) {
+          middleName = parts[2];
+        }
+      }
+    } else {
+      const parts = cleanAamvaNameValue(daaRaw).split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) {
+        firstName = firstName || parts[0];
+        lastName = lastName || parts[parts.length - 1];
+        if (!middleName && parts.length >= 3) {
+          middleName = parts[1];
+        }
+      }
+    }
+  }
+
+  const mi = middleName ? sanitizeNamePart(middleName).charAt(0) : '';
+  const displayName = formatDisplayName(firstName, lastName, mi);
+
+  if (displayName && lastName && firstName) {
+    return {
+      status: 'success',
+      displayName,
+      rawSymbology: 'PDF417 (AAMVA DL/ID)',
+    };
+  }
+
+  return null;
+}
+
+/**
  * Branch/Service Code mapping according to DMDC DoD ID Bar Code SDK Formats
  */
 const BRANCH_CODE_MAP: Record<string, string> = {
@@ -203,28 +321,10 @@ export function parseRealCacBarcode(rawPayload: string): BarcodeParseResult {
     }
   }
 
-  // 2. Check for AAMVA / State ID format (Standard PDF417 for Driver Licenses / State IDs)
-  if (trimmed.includes('ANSI ') || (trimmed.includes('DCS') && trimmed.includes('DAC'))) {
-    try {
-      const dcsMatch = trimmed.match(/DCS([A-Za-z\s\-']+?)(?:[\r\n\x1c\x1d\x1e]|D[A-Z])/);
-      const dacMatch = trimmed.match(/DAC([A-Za-z\s\-']+?)(?:[\r\n\x1c\x1d\x1e]|D[A-Z])/);
-      const dadMatch = trimmed.match(/DAD([A-Za-z\s\-']+?)(?:[\r\n\x1c\x1d\x1e]|D[A-Z])/);
-
-      const lastName = dcsMatch ? dcsMatch[1] : '';
-      const firstName = dacMatch ? dacMatch[1] : '';
-      const mi = dadMatch ? dadMatch[1].charAt(0) : '';
-
-      const displayName = formatDisplayName(firstName, lastName, mi);
-      if (displayName) {
-        return {
-          status: 'success',
-          displayName,
-          rawSymbology: 'PDF417 (AAMVA DL/ID)',
-        };
-      }
-    } catch {
-      // Continue to unsupported rejection
-    }
+  // 2. Check for AAMVA / State ID format (Standard PDF417 for Driver's Licenses / State IDs)
+  const aamvaResult = parseAamvaIdBarcode(rawPayload);
+  if (aamvaResult) {
+    return aamvaResult;
   }
 
   // 3. Check for Back Linear Code 39 Barcode (Typically 18 characters, e.g. "1..." or "N...")
@@ -242,7 +342,7 @@ export function parseRealCacBarcode(rawPayload: string): BarcodeParseResult {
   return {
     status: 'unsupported',
     errorMessage:
-      'Barcode format not recognized as a verified front CAC barcode. Please ensure you scan the front PDF417 2D barcode or use manual entry.',
+      'Barcode format not recognized as a verified ID barcode. Scan the front PDF417 2D barcode on a DoD CAC, the back PDF417 2D barcode on a Driver’s License / State ID, or use manual entry.',
   };
 }
 

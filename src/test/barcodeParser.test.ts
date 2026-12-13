@@ -181,4 +181,52 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     expect(formatDisplayName('MARTIN G', 'GAKURIA')).toBe('GAKURIA, MARTIN G');
     expect(formatDisplayName('MARTIN G', 'GAKURIA', 'B')).toBe('GAKURIA, MARTIN G');
   });
+
+  it('parses AAMVA Driver License / State ID PDF417 without truncating names containing DA/DE/DI/DO', () => {
+    const aamvaPayload = [
+      '@',
+      '\x1e\rANSI 636014080002DL00410278ZV03190008DLDAQD12345678',
+      'DCSADAMS',
+      'DACDAVID',
+      'DADNONE',
+      'DBB01151990',
+      'DAG123 MAIN ST',
+      'DAIRICHMOND',
+      'DAJVA',
+    ].join('\n');
+
+    const result = parseBarcodePayload(aamvaPayload);
+    expect(result.status).toBe('success');
+    // Must not truncate "ADAMS" at "DA" or drop "DAVID", and must ignore "DADNONE" placeholder
+    expect(result.displayName).toBe('ADAMS, DAVID');
+    expect(result.rawSymbology).toBe('PDF417 (AAMVA DL/ID)');
+    // Must never leak license number, DOB, or street address
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain('D12345678');
+    expect(serialized).not.toContain('1990');
+    expect(serialized).not.toContain('MAIN ST');
+  });
+
+  it('parses AAMVA State ID with middle name, DCT given-names format, and DAA legacy format', () => {
+    const modernWithMiddle = '@\n\x1e\rANSI 636026080002DL00410278DLDCSDAVIS\nDACJORDAN\nDADLEE\n';
+    expect(parseBarcodePayload(modernWithMiddle)).toEqual({
+      status: 'success',
+      displayName: 'DAVIS, JORDAN L',
+      rawSymbology: 'PDF417 (AAMVA DL/ID)',
+    });
+
+    const dctFormat = '@\n\x1e\rANSI 636000020001DL00310180DLDCSDELGADO\nDCTELENA MARIE\n';
+    expect(parseBarcodePayload(dctFormat)).toEqual({
+      status: 'success',
+      displayName: 'DELGADO, ELENA M',
+      rawSymbology: 'PDF417 (AAMVA DL/ID)',
+    });
+
+    const daaLegacy = '@\n\x1e\rANSI 636015010001DL00290180DLDAASANDERS,DEREK,PAUL\nDAQ998877\n';
+    expect(parseBarcodePayload(daaLegacy)).toEqual({
+      status: 'success',
+      displayName: 'SANDERS, DEREK P',
+      rawSymbology: 'PDF417 (AAMVA DL/ID)',
+    });
+  });
 });

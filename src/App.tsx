@@ -465,6 +465,7 @@ export const App: React.FC = () => {
                     role="tab"
                     aria-selected={scannerMode === 'camera'}
                     onClick={() => setScannerMode('camera')}
+                    title="Scan CAC & State IDs with Back Camera"
                     className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       scannerMode === 'camera'
                         ? 'bg-card text-foreground shadow-xs font-semibold'
@@ -472,7 +473,7 @@ export const App: React.FC = () => {
                     }`}
                   >
                     <Camera className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">Camera</span>
+                    <span className="truncate">Back Cam</span>
                   </button>
                 </div>
 
@@ -516,6 +517,7 @@ export const App: React.FC = () => {
                           !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
                       }))
                     }
+                    isPaused={Boolean(pendingScanResult || showManualModal || showPrivacyModal)}
                   />
                 )}
               </div>
