@@ -276,7 +276,7 @@ export const DesktopAppModal: React.FC<DesktopAppModalProps> = ({
                       Keep Window Always on Top
                     </span>
                     <span className="text-[11px] text-muted-foreground block">
-                      Ideal for dedicated sign-in kiosks and Toughpad tablets
+                      Ideal for dedicated Windows laptop and kiosk sign-in stations
                     </span>
                   </div>
                 </div>
@@ -351,7 +351,7 @@ export const DesktopAppModal: React.FC<DesktopAppModalProps> = ({
               Install Check-in on Windows
             </p>
             <p className="text-muted-foreground leading-relaxed">
-              For full Windows integration (Desktop &amp; Start Menu shortcuts, Panasonic FZ-M1 PC/SC NFC, System Tray, Taskbar Jump List, and external `.exe` scanner bridges), install <strong>Check-in-Setup.exe</strong>.
+              For full Windows integration (Desktop &amp; Start Menu shortcuts, Smart Card / NFC reader, Office Google Drive export, System Tray, and Phone-to-EXE bridge), install <strong>Check-in-Setup.exe</strong>.
             </p>
             {pwaInstallPrompt && (
               <button
@@ -376,7 +376,8 @@ export const DesktopAppModal: React.FC<DesktopAppModalProps> = ({
             <span><strong className="text-foreground">Ctrl + N</strong> — New Session</span>
             <span><strong className="text-foreground">Ctrl + 1</strong> — Back Camera ID</span>
             <span><strong className="text-foreground">Ctrl + 2</strong> — USB / .exe Scanner</span>
-            <span><strong className="text-foreground">Ctrl + 3</strong> — FZ-M1 NFC Reader</span>
+            <span><strong className="text-foreground">Ctrl + 3</strong> — Smart Card / NFC</span>
+            <span><strong className="text-foreground">Ctrl + 4</strong> — Phone &rarr; .exe QR</span>
             <span><strong className="text-foreground">Ctrl + M</strong> — Manual Entry</span>
             <span><strong className="text-foreground">Ctrl + E / P</strong> — Export / Print</span>
           </div>

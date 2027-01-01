@@ -295,10 +295,10 @@ describe('Back Camera Detection & MobileScanner ID Integration', () => {
         expect.objectContaining({
           status: 'success',
           displayName: 'CONNOR, SARAH J',
-          unit: 'US Air Force',
         }),
         expect.objectContaining({ fastAutoConfirm: false })
       );
     });
+    expect(onScanResult.mock.calls[0][0].unit).toBeUndefined();
   });
 });

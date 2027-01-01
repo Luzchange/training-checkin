@@ -59,20 +59,31 @@ function looksLikeBarcodePayload(text) {
   if (!text || typeof text !== 'string') return false;
   if (text.length > 2048) return false;
   const cleaned = text
-    .replace(/^[\x02\r\n\t ]+/, '')
-    .replace(/[\x03\x04\r\n\t]+$/, '')
-    .replace(/^\](?:L[0-5]|A[0-7])/, '');
+    .replace(/^\uFEFF/, '')
+    .replace(/^[\x00\x02\x1c\x1d\x1e\r\n\t ]+/, '')
+    .replace(/[\x00\x03\x04\x1c\x1d\x1e\r\n\t]+$/, '')
+    .replace(/^\](?:[Ll][0-9]|[Aa][0-7]|[Cc][0-4]|[Qq][0-6]|[Dd][0-6])/, '');
 
-  if (cleaned.startsWith('SYNTHETIC:') || cleaned.startsWith('SYNTHETIC_FIXED_89:')) {
+  const upper = cleaned.toUpperCase();
+  if (upper.startsWith('SYNTHETIC:') || upper.startsWith('SYNTHETIC_FIXED_89:')) {
     return true;
   }
-  if ((cleaned.length === 88 || cleaned.length === 89) && (cleaned[0] === '1' || cleaned[0] === 'N')) {
+  const rightTrimmed = cleaned.replace(/ +$/, '');
+  if (
+    rightTrimmed.length >= 65 &&
+    rightTrimmed.length <= 89 &&
+    (upper[0] === '1' || upper[0] === 'N') &&
+    /^[A-Z0-9]{14}$/.test(upper.slice(1, 15))
+  ) {
     return true;
   }
-  if (cleaned.length === 18 && (cleaned[0] === '1' || cleaned[0] === 'N')) {
+  if (upper.startsWith('IDUS') && rightTrimmed.length >= 37) {
     return true;
   }
-  if (cleaned.includes('ANSI ') || (cleaned.includes('DCS') && cleaned.includes('DAC'))) {
+  if (rightTrimmed.length === 18 && (upper[0] === '1' || upper[0] === 'N')) {
+    return true;
+  }
+  if (upper.includes('ANSI ') || (upper.includes('DCS') && upper.includes('DAC'))) {
     return true;
   }
   return false;

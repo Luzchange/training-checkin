@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, ArrowRight, Play, Database, Info, Monitor, Check, Download } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Play, Database, Info, Monitor, Check, Download, Smartphone } from 'lucide-react';
 import { SavedSessionState } from '../types';
 import { DesktopAppInfo } from '../types/desktop';
 import jmasLogo from '../assets/jmas-spartan-logo.png';
@@ -15,6 +15,8 @@ interface WelcomeScreenProps {
   onOpenDesktopSettings?: () => void;
   canInstallPwa?: boolean;
   onInstallPwa?: () => void;
+  onOpenPhoneToExeMode?: () => void;
+  onQuickStartSession?: () => void;
 }
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
@@ -28,6 +30,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onOpenDesktopSettings,
   canInstallPwa,
   onInstallPwa,
+  onOpenPhoneToExeMode,
+  onQuickStartSession,
 }) => {
   return (
     <div className="welcome-screen space-y-6">
@@ -52,20 +56,52 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-foreground">Check-in</h1>
         <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
-          Fast, privacy-first attendance check-in via back-camera ID scan (CAC &amp; State ID), Panasonic FZ-M1 NFC, and USB scanners.
+          Universal Windows &amp; mobile Name-Only ID check-in via Smart Card / NFC, Phone-to-.exe QR scanner, camera PDF417, USB scanners, and Office Google Drive export.
         </p>
       </div>
 
       {/* Main Actions */}
       <div className="space-y-3">
+        {onQuickStartSession && (
+          <button
+            type="button"
+            onClick={onQuickStartSession}
+            className="btn btn-primary w-full py-4 text-base font-semibold flex items-center justify-between shadow-md"
+          >
+            <span>Quick Start Check-In (Instant Scanner)</span>
+            <ArrowRight className="w-5 h-5" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onCreateSession}
-          className="btn btn-primary w-full py-4 text-base font-semibold flex items-center justify-between shadow-md"
+          className={`btn ${onQuickStartSession ? 'btn-secondary' : 'btn-primary'} w-full py-3.5 text-sm font-semibold flex items-center justify-between`}
         >
-          <span>Create Training Session</span>
+          <span>Create Custom Training Session</span>
           <ArrowRight className="w-5 h-5" />
         </button>
+
+        {!desktopInfo && onOpenPhoneToExeMode && (
+          <button
+            type="button"
+            onClick={onOpenPhoneToExeMode}
+            className="btn btn-secondary w-full py-3.5 text-sm font-semibold flex items-center justify-between border-2 border-primary/30"
+          >
+            <span className="flex items-center gap-2.5 text-left">
+              <Smartphone className="w-5 h-5 text-primary flex-shrink-0" />
+              <span>
+                <span className="block font-bold text-foreground">
+                  Use Phone to Scan into PC (.exe)
+                </span>
+                <span className="block text-xs font-normal text-muted-foreground">
+                  Pair with Check-in (.exe) via QR &amp; beam CAC Name Only
+                </span>
+              </span>
+            </span>
+            <ArrowRight className="w-5 h-5 text-primary flex-shrink-0" />
+          </button>
+        )}
 
         {savedSession && (
           <button

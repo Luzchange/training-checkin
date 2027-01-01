@@ -1,8 +1,8 @@
 {
   "name": "training-checkin",
   "private": true,
-  "version": "1.1.0",
-  "description": "Privacy-first attendance check-in app (Check-in / JMAS) with Back-Camera ID scanning (CAC & State ID), Panasonic FZ-M1 NFC, USB/HID barcode support, and external Windows scanner .exe bridge",
+  "version": "1.2.0",
+  "description": "Universal Windows & mobile Name-Only CAC & ID attendance check-in app with Smart Card/NFC, Phone-to-EXE QR bridge, Back-Camera PDF417, USB/HID scanners, and Office Google Drive export",
   "author": "Guru",
   "homepage": "https://github.com/Luzchange/training-checkin",
   "type": "module",

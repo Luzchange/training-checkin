@@ -15,11 +15,35 @@ import {
 } from './services/storageService';
 import { triggerScanFeedback } from './services/feedbackService';
 import { createSyntheticCac89String, parseBarcodePayload } from './services/barcodeParser';
+import { parseNfcCardEvent } from './services/nfcParser';
+import {
+  DEFAULT_HID_IDLE_FLUSH_MS,
+  HidBurstTracker,
+  isEditableElement,
+} from './services/hidScanner';
+import {
+  computeDurationMinutes,
+  evaluateLateStatus,
+  formatDurationMinutes,
+  sanitizeGateLabel,
+} from './services/attendanceMetrics';
+import { generateSafeExportFilename } from './services/csvExport';
+import { buildAttendanceExcelXml } from './services/rosterService';
+import {
+  isValidGoogleSheetsWebhookUrl,
+  pushSingleAttendeeToGoogleSheet,
+} from './services/googleSheetsSyncService';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { SessionSetup } from './components/SessionSetup';
 import { MobileScanner } from './components/MobileScanner';
 import { HardwareScanner } from './components/HardwareScanner';
 import { NfcScanner } from './components/NfcScanner';
+import { PhoneCompanionPanel } from './components/PhoneCompanionPanel';
+import {
+  KioskFlashEvent,
+  KioskLockOverlay,
+  KioskPinSetupModal,
+} from './components/KioskLockOverlay';
 import { ScanConfirmationModal } from './components/ScanConfirmationModal';
 import jmasLogo from './assets/jmas-spartan-logo.png';
 import { ManualEntryModal } from './components/ManualEntryModal';
@@ -40,9 +64,16 @@ import {
   Sparkles,
   CheckCircle,
   Monitor,
+  Smartphone,
+  ShieldCheck,
+  Maximize2,
+  CloudUpload,
+  Lock,
+  LogOut,
+  Clock,
 } from 'lucide-react';
 
-type ActiveView = 'welcome' | 'setup' | 'scanner' | 'export';
+type ActiveView = 'welcome' | 'setup' | 'scanner' | 'export' | 'phone-remote';
 
 export const App: React.FC = () => {
   // Theme state
@@ -58,17 +89,31 @@ export const App: React.FC = () => {
 
   // Active view navigation
   const isDesktopApp = Boolean(typeof window !== 'undefined' && window.desktopBridge?.isDesktop);
-  const [activeView, setActiveView] = useState<ActiveView>('welcome');
+  const [activeView, setActiveView] = useState<ActiveView>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('remote') === '1') {
+        return 'phone-remote';
+      }
+    }
+    return 'welcome';
+  });
   const [subTab, setSubTab] = useState<'scanner' | 'roster'>('scanner');
-  const [scannerMode, setScannerMode] = useState<'nfc' | 'hardware' | 'camera'>(() =>
-    typeof window !== 'undefined' && window.desktopBridge?.isDesktop ? 'hardware' : 'camera'
+  const [scannerMode, setScannerMode] = useState<'nfc' | 'phone' | 'hardware' | 'camera'>(() =>
+    typeof window !== 'undefined' && window.desktopBridge?.isDesktop ? 'nfc' : 'camera'
   );
+  const [autoConfirmPhoneScans, setAutoConfirmPhoneScans] = useState<boolean>(true);
+  const [lastScannedNameBox, setLastScannedNameBox] = useState<string>('');
 
   // Modals & Popups
   const [pendingScanResult, setPendingScanResult] = useState<BarcodeParseResult | null>(null);
+  const [pendingGateLabel, setPendingGateLabel] = useState<string | undefined>(undefined);
   const [showManualModal, setShowManualModal] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [showDesktopModal, setShowDesktopModal] = useState(false);
+  const [showKioskPinSetup, setShowKioskPinSetup] = useState(false);
+  const [kioskPin, setKioskPin] = useState<string | null>(null);
+  const [kioskFlash, setKioskFlash] = useState<KioskFlashEvent | null>(null);
 
   // Windows Desktop & PWA Install State
   const [desktopInfo, setDesktopInfo] = useState<DesktopAppInfo | null>(null);
@@ -108,6 +153,16 @@ export const App: React.FC = () => {
       saveSessionState(session, attendees);
     }
   }, [session, attendees, storageConfig.persistenceEnabled]);
+
+  // Live background auto-save to local Office Google Drive folder (when enabled on Windows)
+  useEffect(() => {
+    if (!session?.autoSaveGoogleDrive || attendees.length === 0) return;
+    const bridge = typeof window !== 'undefined' ? window.desktopBridge : undefined;
+    if (!bridge?.autoSaveRosterSilent) return;
+    const xlsName = generateSafeExportFilename(session, 'xls');
+    const xml = buildAttendanceExcelXml(session, attendees);
+    bridge.autoSaveRosterSilent(xlsName, xml).catch(() => {});
+  }, [session, attendees]);
 
   // Sync memory-only unsaved attendee guard with Windows Electron close handler
   useEffect(() => {
@@ -163,6 +218,12 @@ export const App: React.FC = () => {
               break;
             case 'scanner-nfc':
               setScannerMode('nfc');
+              setSubTab('scanner');
+              if (!session) setActiveView('setup');
+              else setActiveView('scanner');
+              break;
+            case 'scanner-phone':
+              setScannerMode('phone');
               setSubTab('scanner');
               if (!session) setActiveView('setup');
               else setActiveView('scanner');
@@ -225,6 +286,21 @@ export const App: React.FC = () => {
     setSubTab('scanner');
   };
 
+  // Instant 1-Click Quick Start (no setup typing needed)
+  const handleQuickStartSession = () => {
+    const today = new Date().toISOString().split('T')[0];
+    const quickSession: TrainingSession = {
+      id: crypto.randomUUID(),
+      title: `Attendance Check-In (${today})`,
+      date: today,
+      createdAt: new Date().toISOString(),
+      exportFields: {
+        includeUnit: false,
+      },
+    };
+    handleSessionCreated(quickSession);
+  };
+
   // Resume Session from local storage
   const handleResumeSession = (saved: SavedSessionState) => {
     setSession(saved.session);
@@ -255,7 +331,6 @@ export const App: React.FC = () => {
         id: crypto.randomUUID(),
         sessionId: demoSession.id,
         displayName: 'WASHINGTON, GEORGE A',
-        unit: 'US Army',
         timestamp: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
         entryMethod: 'synthetic_demo',
       },
@@ -263,7 +338,6 @@ export const App: React.FC = () => {
         id: crypto.randomUUID(),
         sessionId: demoSession.id,
         displayName: 'ADAMS, JOHN Q',
-        unit: 'US Navy',
         timestamp: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
         entryMethod: 'synthetic_demo',
       },
@@ -277,69 +351,307 @@ export const App: React.FC = () => {
     showTemporaryBanner('Loaded Synthetic Demo session with 2 sample attendees.');
   };
 
+  const triggerKioskFlash = useCallback(
+    (displayName: string, action: 'checkin' | 'checkout', detail?: string) => {
+      const ts = Date.now();
+      setKioskFlash({ displayName, action, detail, timestamp: ts });
+      setTimeout(() => {
+        setKioskFlash((prev) => (prev?.timestamp === ts ? null : prev));
+      }, 3500);
+    },
+    []
+  );
+
+  const handleUpdateSession = useCallback((patch: Partial<TrainingSession>) => {
+    setSession((prev) => {
+      if (!prev) return prev;
+      const updated = { ...prev, ...patch };
+      if ('lateCutoffTime' in patch) {
+        setAttendees((list) =>
+          list.map((a) => ({
+            ...a,
+            attendanceStatus: evaluateLateStatus(a.timestamp, updated.lateCutoffTime),
+          }))
+        );
+      }
+      return updated;
+    });
+  }, []);
+
+  // Record Check-Out & Duration for an existing attendee
+  const handleCheckOutAttendee = useCallback(
+    (attendeeId: string) => {
+      if (!session) return;
+      const target = attendees.find((a) => a.id === attendeeId);
+      if (!target) return;
+
+      const checkOutIso = new Date().toISOString();
+      const durationMinutes = computeDurationMinutes(target.timestamp, checkOutIso);
+      const updatedAttendee: Attendee = {
+        ...target,
+        checkOutTimestamp: checkOutIso,
+        durationMinutes,
+      };
+
+      setAttendees((prev) =>
+        prev.map((a) => (a.id === attendeeId ? updatedAttendee : a))
+      );
+      const durText = formatDurationMinutes(durationMinutes);
+      setLastScannedNameBox(`${target.displayName} (Signed Out • ${durText})`);
+      triggerScanFeedback('success', feedbackOptions);
+      showTemporaryBanner(`Signed out: ${target.displayName} (${durText})`);
+      triggerKioskFlash(target.displayName, 'checkout', `Duration: ${durText}`);
+
+      if (isValidGoogleSheetsWebhookUrl(session.googleSheetsWebhookUrl)) {
+        void pushSingleAttendeeToGoogleSheet(
+          session.googleSheetsWebhookUrl!,
+          session,
+          updatedAttendee
+        );
+      }
+    },
+    [session, attendees, feedbackOptions, triggerKioskFlash]
+  );
+
   // Add Attendee Record
   const handleAddAttendee = useCallback(
-    (displayName: string, unit?: string, method: Attendee['entryMethod'] = 'scan') => {
+    (
+      displayName: string,
+      unit?: string,
+      method: Attendee['entryMethod'] = 'scan',
+      gateLabel?: string
+    ) => {
       if (!session) return;
+
+      const nowIso = new Date().toISOString();
+      const timingStatus = evaluateLateStatus(nowIso, session.lateCutoffTime);
+      const cleanGate = sanitizeGateLabel(gateLabel);
 
       const newAttendee: Attendee = {
         id: crypto.randomUUID(),
         sessionId: session.id,
         displayName,
-        timestamp: new Date().toISOString(),
+        timestamp: nowIso,
+        attendanceStatus: timingStatus,
+        gateLabel: cleanGate,
         entryMethod: method,
         unit: session.exportFields.includeUnit ? unit : undefined,
       };
 
       setAttendees((prev) => [newAttendee, ...prev]);
       setLastAddedAttendeeId(newAttendee.id);
+      setLastScannedNameBox(cleanGate ? `${displayName} (${cleanGate})` : displayName);
       triggerScanFeedback('success', feedbackOptions);
-      showTemporaryBanner(`Checked in: ${displayName}`);
+      showTemporaryBanner(
+        `Checked in: ${displayName}${timingStatus === 'late' ? ' [LATE]' : ''}`
+      );
+      triggerKioskFlash(
+        displayName,
+        'checkin',
+        [
+          new Date(nowIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          timingStatus === 'late' ? 'Tagged Late' : timingStatus === 'on_time' ? 'On Time' : null,
+          cleanGate,
+        ]
+          .filter(Boolean)
+          .join(' • ')
+      );
+
+      if (isValidGoogleSheetsWebhookUrl(session.googleSheetsWebhookUrl)) {
+        void pushSingleAttendeeToGoogleSheet(
+          session.googleSheetsWebhookUrl!,
+          session,
+          newAttendee
+        );
+      }
     },
-    [session, feedbackOptions]
+    [session, feedbackOptions, triggerKioskFlash]
   );
 
-  // Barcode scanned event from camera, USB/BT HID scanner, or external .exe bridge
+  // Barcode scanned event from camera, CAC reader, phone->.exe, USB/BT HID scanner, or external .exe bridge
   const handleBarcodeScanned = useCallback(
-    (result: BarcodeParseResult, options?: { fastAutoConfirm?: boolean }) => {
+    (
+      result: BarcodeParseResult,
+      options?: { fastAutoConfirm?: boolean; gateLabel?: string }
+    ) => {
       if (result.status === 'success') {
-        // Check for same-name duplicate
+        if (result.displayName) {
+          setLastScannedNameBox(result.displayName);
+        }
+        // Check for same-name existing check-in
         const duplicate = attendees.find(
           (a) => a.displayName.toLowerCase() === (result.displayName || '').toLowerCase()
         );
 
         if (duplicate) {
+          // Feature #1: Automatic Check-Out & Duration when Sign-Out Mode is enabled!
+          if (session?.enableCheckOutMode && !duplicate.checkOutTimestamp) {
+            handleCheckOutAttendee(duplicate.id);
+            return;
+          }
+
+          if (kioskPin) {
+            triggerScanFeedback('warning', feedbackOptions);
+            triggerKioskFlash(
+              duplicate.displayName,
+              duplicate.checkOutTimestamp ? 'checkout' : 'checkin',
+              duplicate.checkOutTimestamp ? 'Already signed out' : 'Already checked in'
+            );
+            return;
+          }
+
           triggerScanFeedback('warning', feedbackOptions);
+          setPendingGateLabel(options?.gateLabel);
           setPendingScanResult(result);
           return;
         }
 
-        if (options?.fastAutoConfirm && result.displayName) {
+        if ((options?.fastAutoConfirm || Boolean(kioskPin)) && result.displayName) {
+          // Strict Name-Only check-in from CAC/Phone/Scanner/Kiosk
           handleAddAttendee(
             result.displayName,
-            result.unit,
-            result.isSynthetic ? 'synthetic_demo' : 'scan'
+            undefined,
+            result.isSynthetic ? 'synthetic_demo' : 'scan',
+            options?.gateLabel
           );
           return;
         }
 
+        setPendingGateLabel(options?.gateLabel);
         setPendingScanResult(result);
       } else {
+        if (kioskPin) {
+          triggerScanFeedback('warning', feedbackOptions);
+          return;
+        }
         // Format not supported or malformed
         triggerScanFeedback('warning', feedbackOptions);
         setPendingScanResult(result);
       }
     },
-    [attendees, feedbackOptions, handleAddAttendee]
+    [
+      attendees,
+      session?.enableCheckOutMode,
+      kioskPin,
+      feedbackOptions,
+      handleAddAttendee,
+      handleCheckOutAttendee,
+      triggerKioskFlash,
+    ]
   );
+
+  // Global Phone -> .exe Name-Only Scan Receiver + Background CAC Smart Card & HID Listener
+  useEffect(() => {
+    if (!session) return;
+    const bridge = typeof window !== 'undefined' ? window.desktopBridge : undefined;
+    const isModalPaused = Boolean(
+      pendingScanResult ||
+        showManualModal ||
+        showPrivacyModal ||
+        showDesktopModal ||
+        showKioskPinSetup
+    );
+
+    const unsubPhone = bridge?.onPhoneScan
+      ? bridge.onPhoneScan((ev) => {
+          if (!ev?.displayName) return;
+          handleBarcodeScanned(
+            {
+              status: 'success',
+              displayName: ev.displayName,
+              rawSymbology: 'Phone -> .exe (Name Only)',
+            },
+            {
+              fastAutoConfirm: (autoConfirmPhoneScans || Boolean(kioskPin)) && !isModalPaused,
+              gateLabel: ev.gateLabel,
+            }
+          );
+        })
+      : () => {};
+
+    // Handle CAC Smart Card / NFC taps globally when NfcScanner tab is not mounted OR when Kiosk Lock is active
+    const nfcTabActive =
+      !kioskPin && activeView === 'scanner' && subTab === 'scanner' && scannerMode === 'nfc';
+    const unsubGlobalNfc =
+      bridge?.onNfcCard && !nfcTabActive
+        ? bridge.onNfcCard((cardEv) => {
+            if (isModalPaused) return;
+            const parsed = parseNfcCardEvent(cardEv);
+            handleBarcodeScanned(parsed, { fastAutoConfirm: Boolean(kioskPin) });
+          })
+        : () => {};
+
+    // Handle USB/Bluetooth HID keyboard-wedge scans globally when HardwareScanner tab is not mounted OR when Kiosk Lock is active
+    const hardwareTabActive =
+      !kioskPin && activeView === 'scanner' && subTab === 'scanner' && scannerMode === 'hardware';
+    let cleanupHid = () => {};
+    if (!hardwareTabActive && !isModalPaused) {
+      let idleTimer: number | null = null;
+      const tracker = new HidBurstTracker({
+        onPayload: (payload) => {
+          const parsed = parseBarcodePayload(payload);
+          handleBarcodeScanned(parsed, { fastAutoConfirm: Boolean(kioskPin) });
+        },
+      });
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (isEditableElement(e.target) || isEditableElement(document.activeElement)) {
+          tracker.reset();
+          return;
+        }
+        const consumed = tracker.handleKey(e.key, Date.now(), {
+          ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
+          metaKey: e.metaKey,
+        });
+        if (consumed) {
+          e.preventDefault();
+          if (idleTimer !== null) window.clearTimeout(idleTimer);
+          return;
+        }
+        if (idleTimer !== null) window.clearTimeout(idleTimer);
+        if (tracker.getPendingLength() > 0) {
+          idleTimer = window.setTimeout(() => {
+            tracker.flushIfComplete();
+          }, DEFAULT_HID_IDLE_FLUSH_MS);
+        }
+      };
+      window.addEventListener('keydown', onKeyDown);
+      cleanupHid = () => {
+        window.removeEventListener('keydown', onKeyDown);
+        if (idleTimer !== null) window.clearTimeout(idleTimer);
+        tracker.reset();
+      };
+    }
+
+    return () => {
+      unsubPhone();
+      unsubGlobalNfc();
+      cleanupHid();
+    };
+  }, [
+    session,
+    activeView,
+    subTab,
+    scannerMode,
+    autoConfirmPhoneScans,
+    kioskPin,
+    pendingScanResult,
+    showManualModal,
+    showPrivacyModal,
+    showDesktopModal,
+    showKioskPinSetup,
+    handleBarcodeScanned,
+  ]);
 
   // Confirm pending scan
   const handleConfirmScanResult = (displayName: string, unit?: string) => {
     handleAddAttendee(
       displayName,
       unit,
-      pendingScanResult?.isSynthetic ? 'synthetic_demo' : 'scan'
+      pendingScanResult?.isSynthetic ? 'synthetic_demo' : 'scan',
+      pendingGateLabel
     );
+    setPendingGateLabel(undefined);
     setPendingScanResult(null);
   };
 
@@ -410,10 +722,10 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col font-sans transition-colors">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 bg-card/90 backdrop-blur-md border-b border-border px-4 py-3 shadow-xs">
-        <div className="max-w-md md:max-w-xl mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+      {/* Top Header — Expands smoothly across full Windows laptop screens, with clean title only */}
+      <header className="sticky top-0 z-30 bg-card/90 backdrop-blur-md border-b border-border px-4 lg:px-8 py-3 shadow-xs">
+        <div className="max-w-md md:max-w-2xl lg:max-w-full mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
             <img
               src={jmasLogo}
               alt="JMAS Spartan Check-in"
@@ -421,7 +733,7 @@ export const App: React.FC = () => {
             />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="font-bold text-sm tracking-tight truncate">Check-in</span>
+                <span className="font-bold text-base tracking-tight truncate">Check-in</span>
                 {isDesktopApp && (
                   <button
                     type="button"
@@ -429,19 +741,39 @@ export const App: React.FC = () => {
                     title="Windows App & Shortcut Settings"
                     className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 flex-shrink-0 hover:bg-primary/20 transition-colors cursor-pointer"
                   >
-                    JMAS &bull; {desktopInfo?.installMode === 'installed' ? 'Installed' : 'Windows'}
+                    Windows App
                   </button>
                 )}
               </div>
-              {session && activeView !== 'welcome' && activeView !== 'setup' && (
-                <span className="text-[11px] text-muted-foreground block truncate">
-                  {session.title}
-                </span>
-              )}
             </div>
           </div>
 
           <div className="flex items-center gap-1">
+            {session && activeView === 'scanner' && (
+              <button
+                type="button"
+                onClick={() => setShowKioskPinSetup(true)}
+                title="Lock into Self-Service Attendee Kiosk Mode (PIN Protected)"
+                aria-label="Enable Kiosk Lock Mode"
+                className="btn btn-outline text-xs py-1.5 px-2.5 flex items-center gap-1 mr-1"
+              >
+                <Lock className="w-3.5 h-3.5 text-primary" />
+                <span>Kiosk Lock</span>
+              </button>
+            )}
+            {isDesktopApp && (
+              <button
+                type="button"
+                onClick={() => {
+                  window.desktopBridge?.toggleMaximize?.().then(setDesktopInfo).catch(() => {});
+                }}
+                title="Maximize / Fill Laptop Screen"
+                aria-label="Toggle maximize window"
+                className="btn btn-ghost p-2 text-muted-foreground hover:text-foreground"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+            )}
             {(isDesktopApp || pwaInstallPrompt) && (
               <button
                 type="button"
@@ -484,11 +816,18 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-md md:max-w-xl w-full mx-auto p-4 pb-24">
+      {/* Main Content Area — Full-width 2-column command center on Windows laptops, compact single column on phones */}
+      <main
+        className={`flex-1 w-full mx-auto p-4 lg:px-8 pb-24 lg:pb-8 ${
+          activeView === 'scanner' || activeView === 'export'
+            ? 'max-w-md md:max-w-2xl lg:max-w-full'
+            : 'max-w-md md:max-w-2xl lg:max-w-4xl'
+        }`}
+      >
         {activeView === 'welcome' && (
           <WelcomeScreen
             onCreateSession={() => setActiveView('setup')}
+            onQuickStartSession={handleQuickStartSession}
             onResumeSession={handleResumeSession}
             onTrySyntheticDemo={handleTrySyntheticDemo}
             savedSession={savedSessionState}
@@ -498,6 +837,21 @@ export const App: React.FC = () => {
             onOpenDesktopSettings={() => setShowDesktopModal(true)}
             canInstallPwa={Boolean(pwaInstallPrompt)}
             onInstallPwa={handleTriggerPwaInstall}
+            onOpenPhoneToExeMode={() => setActiveView('phone-remote')}
+          />
+        )}
+
+        {activeView === 'phone-remote' && (
+          <PhoneCompanionPanel
+            feedbackOptions={feedbackOptions}
+            onToggleFeedback={(type) =>
+              setFeedbackOptions((prev) => ({
+                ...prev,
+                [type === 'sound' ? 'soundEnabled' : 'vibrationEnabled']:
+                  !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
+              }))
+            }
+            onBack={() => setActiveView('welcome')}
           />
         )}
 
@@ -510,8 +864,69 @@ export const App: React.FC = () => {
 
         {activeView === 'scanner' && session && (
           <div className="space-y-4">
-            {/* Top Sub-tabs (Scanner vs Attendance Roster) */}
-            <div className="grid grid-cols-2 p-1 rounded-xl bg-muted border border-border">
+            {/* Live Session Controls Toolbar: Sign-Out Duration Mode + Late Arrival Cutoff + Kiosk Lock */}
+            <div className="p-2.5 rounded-xl border border-border bg-card flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUpdateSession({ enableCheckOutMode: !session.enableCheckOutMode })
+                  }
+                  aria-pressed={Boolean(session.enableCheckOutMode)}
+                  className={`py-1.5 px-3 rounded-lg font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                    session.enableCheckOutMode
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-muted border-border text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>
+                    {session.enableCheckOutMode
+                      ? 'Sign-Out Mode ON (2nd Scan = Duration)'
+                      : '2nd Scan = Sign-Out: OFF'}
+                  </span>
+                </button>
+
+                <div className="flex items-center gap-1.5 bg-muted/50 border border-border rounded-lg px-2.5 py-1">
+                  <Clock className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+                  <label htmlFor="live-late-cutoff" className="text-[11px] font-medium text-muted-foreground">
+                    Late Cutoff:
+                  </label>
+                  <input
+                    id="live-late-cutoff"
+                    type="time"
+                    value={session.lateCutoffTime || ''}
+                    onChange={(e) =>
+                      handleUpdateSession({
+                        lateCutoffTime: e.target.value ? e.target.value : undefined,
+                      })
+                    }
+                    className="bg-transparent text-foreground font-mono text-xs border-0 p-0"
+                    style={{ minHeight: '22px', outline: 'none' }}
+                  />
+                  {session.lateCutoffTime && (
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateSession({ lateCutoffTime: undefined })}
+                      title="Clear late cutoff"
+                      className="text-muted-foreground hover:text-foreground text-[11px] px-1"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {session.googleSheetsWebhookUrl && (
+                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                  <CloudUpload className="w-3.5 h-3.5" />
+                  <span>Live Google Sheet Sync Active</span>
+                </span>
+              )}
+            </div>
+
+            {/* Mobile-only Sub-tabs (hidden on widescreen Windows laptops where Scanner & Roster display side-by-side) */}
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-muted border border-border lg:hidden">
               <button
                 type="button"
                 onClick={() => setSubTab('scanner')}
@@ -538,27 +953,44 @@ export const App: React.FC = () => {
               </button>
             </div>
 
-            {/* Quick Demo Simulator Pill (When testing on desktop without webcam or cards) */}
-            <div className="flex items-center justify-between text-xs p-2 rounded-lg bg-primary/5 border border-primary/20 text-muted-foreground">
-              <span className="flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5 text-primary" />
-                <span>Testing without camera?</span>
-              </span>
-              <button
-                type="button"
-                onClick={handleSimulateQuickScan}
-                className="btn btn-outline text-[11px] py-1 px-2.5 font-medium"
+            {/* Widescreen Laptop 2-Column Split Grid (Left: Live Scan Box + Scanners | Right: Live Roster + Google Drive Export) */}
+            <div className="lg:grid lg:grid-cols-12 lg:gap-6 items-start">
+              {/* LEFT COLUMN: Live Scan Box + Scanner Input Modes */}
+              <div
+                className={`lg:col-span-7 space-y-4 ${
+                  subTab === 'scanner' ? 'block' : 'hidden lg:block'
+                }`}
               >
-                Simulate Front Scan
-              </button>
-            </div>
+                {/* Live CAC Name-Only Scan Box */}
+                <div className="p-3.5 rounded-xl border border-primary/30 bg-primary/5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                        CAC Name-Only Scan Box
+                      </span>
+                    </div>
+                    <div
+                      className="font-mono font-bold text-sm text-foreground truncate mt-0.5"
+                      data-testid="name-only-scan-box"
+                    >
+                      {lastScannedNameBox || 'Ready — Scan CAC via Smart Card, Phone, USB, or Camera'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSimulateQuickScan}
+                    title="Test Name-Only CAC check-in with synthetic card"
+                    className="btn btn-outline text-[11px] py-1 px-2.5 font-medium flex-shrink-0 flex items-center gap-1"
+                  >
+                    <Sparkles className="w-3 h-3 text-primary" />
+                    <span>Test Scan</span>
+                  </button>
+                </div>
 
-            {/* View Sub-tabs */}
-            {subTab === 'scanner' ? (
-              <div className="space-y-3">
-                {/* Scanner Input Source Selector (FZ-M1 NFC vs USB/.exe vs Camera) */}
+                {/* Scanner Input Source Selector (Smart Card/NFC vs Phone->.exe vs USB/Box vs Camera) */}
                 <div
-                  className="grid grid-cols-3 p-1 rounded-xl bg-muted/60 border border-border gap-1"
+                  className="grid grid-cols-4 p-1 rounded-xl bg-muted/60 border border-border gap-1"
                   role="tablist"
                   aria-label="Scanner input mode"
                 >
@@ -574,7 +1006,21 @@ export const App: React.FC = () => {
                     }`}
                   >
                     <Nfc className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">FZ-M1 NFC</span>
+                    <span className="truncate">Smart Card</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scannerMode === 'phone'}
+                    onClick={() => setScannerMode('phone')}
+                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      scannerMode === 'phone'
+                        ? 'bg-card text-foreground shadow-xs font-semibold'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <Smartphone className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">{isDesktopApp ? 'Phone→.exe' : 'To PC'}</span>
                   </button>
                   <button
                     type="button"
@@ -588,14 +1034,14 @@ export const App: React.FC = () => {
                     }`}
                   >
                     <Usb className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">USB / .exe</span>
+                    <span className="truncate">USB / Box</span>
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={scannerMode === 'camera'}
                     onClick={() => setScannerMode('camera')}
-                    title="Scan CAC & State IDs with Back Camera"
+                    title="Scan CAC & State IDs with Camera"
                     className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       scannerMode === 'camera'
                         ? 'bg-card text-foreground shadow-xs font-semibold'
@@ -603,7 +1049,7 @@ export const App: React.FC = () => {
                     }`}
                   >
                     <Camera className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">Back Cam</span>
+                    <span className="truncate">Camera</span>
                   </button>
                 </div>
 
@@ -620,8 +1066,27 @@ export const App: React.FC = () => {
                       }))
                     }
                     isPaused={Boolean(
-                      pendingScanResult || showManualModal || showPrivacyModal || showDesktopModal
+                      kioskPin ||
+                        pendingScanResult ||
+                        showManualModal ||
+                        showPrivacyModal ||
+                        showDesktopModal ||
+                        showKioskPinSetup
                     )}
+                  />
+                ) : scannerMode === 'phone' ? (
+                  <PhoneCompanionPanel
+                    feedbackOptions={feedbackOptions}
+                    onToggleFeedback={(type) =>
+                      setFeedbackOptions((prev) => ({
+                        ...prev,
+                        [type === 'sound' ? 'soundEnabled' : 'vibrationEnabled']:
+                          !prev[type === 'sound' ? 'soundEnabled' : 'vibrationEnabled'],
+                      }))
+                    }
+                    onOpenManualEntry={() => setShowManualModal(true)}
+                    autoConfirmDesktopPhoneScans={autoConfirmPhoneScans}
+                    onToggleAutoConfirmDesktopPhoneScans={setAutoConfirmPhoneScans}
                   />
                 ) : scannerMode === 'hardware' ? (
                   <HardwareScanner
@@ -636,7 +1101,12 @@ export const App: React.FC = () => {
                       }))
                     }
                     isPaused={Boolean(
-                      pendingScanResult || showManualModal || showPrivacyModal || showDesktopModal
+                      kioskPin ||
+                        pendingScanResult ||
+                        showManualModal ||
+                        showPrivacyModal ||
+                        showDesktopModal ||
+                        showKioskPinSetup
                     )}
                   />
                 ) : (
@@ -652,21 +1122,53 @@ export const App: React.FC = () => {
                       }))
                     }
                     isPaused={Boolean(
-                      pendingScanResult || showManualModal || showPrivacyModal || showDesktopModal
+                      kioskPin ||
+                        pendingScanResult ||
+                        showManualModal ||
+                        showPrivacyModal ||
+                        showDesktopModal ||
+                        showKioskPinSetup
                     )}
                   />
                 )}
               </div>
-            ) : (
-              <AttendanceList
-                attendees={attendees}
-                includeUnitField={session.exportFields.includeUnit}
-                onUpdateAttendee={handleUpdateAttendee}
-                onDeleteAttendee={handleDeleteAttendee}
-                onUndoLastCheckIn={handleUndoLastCheckIn}
-                canUndo={Boolean(lastAddedAttendeeId)}
-              />
-            )}
+
+              {/* RIGHT COLUMN: Live Side-by-Side Attendance Roster & Office Google Drive Export */}
+              <div
+                className={`lg:col-span-5 lg:sticky lg:top-20 space-y-3 ${
+                  subTab === 'roster' ? 'block' : 'hidden lg:block'
+                }`}
+              >
+                <div className="hidden lg:flex items-center justify-between gap-2 p-3 rounded-xl border border-border bg-card">
+                  <div className="text-xs">
+                    <span className="font-bold text-foreground text-sm block">
+                      {attendees.length} Checked In
+                    </span>
+                    <span className="text-muted-foreground text-[11px]">
+                      {storageConfig.persistenceEnabled ? 'Saved to device' : 'Memory-only mode'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('export')}
+                    className="btn btn-primary py-2 px-3.5 text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+                  >
+                    <CloudUpload className="w-4 h-4" />
+                    <span>Google Drive &amp; Export</span>
+                  </button>
+                </div>
+
+                <AttendanceList
+                  attendees={attendees}
+                  includeUnitField={session.exportFields.includeUnit}
+                  onUpdateAttendee={handleUpdateAttendee}
+                  onCheckOutAttendee={handleCheckOutAttendee}
+                  onDeleteAttendee={handleDeleteAttendee}
+                  onUndoLastCheckIn={handleUndoLastCheckIn}
+                  canUndo={Boolean(lastAddedAttendeeId)}
+                />
+              </div>
+            </div>
           </div>
         )}
 
@@ -674,19 +1176,20 @@ export const App: React.FC = () => {
           <ExportView
             session={session}
             attendees={attendees}
+            onUpdateSession={handleUpdateSession}
             onReturnToSession={() => setActiveView('scanner')}
             onEndAndClearSession={handleEndAndClearSession}
           />
         )}
       </main>
 
-      {/* Bottom Sticky Action Bar (When in an active session) */}
+      {/* Bottom Sticky Action Bar (Mobile / narrow viewports; widescreen laptops show action bar in right roster panel) */}
       {session && activeView === 'scanner' && (
         <nav
           aria-label="Session Navigation"
-          className="fixed bottom-0 inset-x-0 bg-card/95 backdrop-blur-md border-t border-border p-3 z-20"
+          className="fixed bottom-0 inset-x-0 bg-card/95 backdrop-blur-md border-t border-border p-3 z-20 lg:hidden"
         >
-          <div className="max-w-md md:max-w-xl mx-auto flex items-center justify-between gap-3">
+          <div className="max-w-md md:max-w-2xl mx-auto flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <div className="text-xs">
                 <span className="font-bold text-foreground text-sm block">
@@ -711,14 +1214,53 @@ export const App: React.FC = () => {
       )}
 
       {/* Confirmation Modal */}
-      {pendingScanResult && session && (
+      {pendingScanResult && session && !kioskPin && (
         <ScanConfirmationModal
           result={pendingScanResult}
           isPossibleDuplicate={Boolean(duplicateMatch)}
           existingAttendeeTime={duplicateMatch?.timestamp}
+          existingCheckedOut={Boolean(duplicateMatch?.checkOutTimestamp)}
           includeUnitField={session.exportFields.includeUnit}
           onConfirm={handleConfirmScanResult}
-          onCancel={() => setPendingScanResult(null)}
+          onCheckOutExisting={
+            duplicateMatch && !duplicateMatch.checkOutTimestamp
+              ? () => {
+                  handleCheckOutAttendee(duplicateMatch.id);
+                  setPendingGateLabel(undefined);
+                  setPendingScanResult(null);
+                }
+              : undefined
+          }
+          onCancel={() => {
+            setPendingGateLabel(undefined);
+            setPendingScanResult(null);
+          }}
+        />
+      )}
+
+      {/* Kiosk PIN Setup Modal */}
+      {showKioskPinSetup && session && (
+        <KioskPinSetupModal
+          onEnableKiosk={(pin) => {
+            setKioskPin(pin);
+            setShowKioskPinSetup(false);
+          }}
+          onCancel={() => setShowKioskPinSetup(false)}
+        />
+      )}
+
+      {/* PIN-Protected Self-Service Kiosk Lock Overlay */}
+      {kioskPin && session && (
+        <KioskLockOverlay
+          sessionTitle={session.title}
+          checkOutMode={Boolean(session.enableCheckOutMode)}
+          flashEvent={kioskFlash}
+          expectedPin={kioskPin}
+          onUnlock={() => {
+            setKioskPin(null);
+            setKioskFlash(null);
+          }}
+          onOpenSelfManualEntry={() => setShowManualModal(true)}
         />
       )}
 

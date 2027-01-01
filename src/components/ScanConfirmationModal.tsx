@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import { BarcodeParseResult } from '../types';
-import { CheckCircle2, AlertTriangle, X, Check, Edit2, AlertCircle } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, X, Check, Edit2, AlertCircle, LogOut } from 'lucide-react';
 
 interface ScanConfirmationModalProps {
   result: BarcodeParseResult;
   isPossibleDuplicate: boolean;
   existingAttendeeTime?: string;
+  existingCheckedOut?: boolean;
   includeUnitField: boolean;
   onConfirm: (displayName: string, unit?: string, allowDuplicate?: boolean) => void;
+  onCheckOutExisting?: () => void;
   onCancel: () => void;
 }
 
@@ -15,8 +17,10 @@ export const ScanConfirmationModal: React.FC<ScanConfirmationModalProps> = ({
   result,
   isPossibleDuplicate,
   existingAttendeeTime,
+  existingCheckedOut,
   includeUnitField,
   onConfirm,
+  onCheckOutExisting,
   onCancel,
 }) => {
   const [isEditing, setIsEditing] = useState(false);
@@ -165,21 +169,33 @@ export const ScanConfirmationModal: React.FC<ScanConfirmationModalProps> = ({
         {/* Action Buttons */}
         <div className="pt-2 flex flex-col gap-2">
           {isPossibleDuplicate ? (
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={onCancel}
-                className="btn btn-secondary flex-1 py-3 text-sm font-semibold"
-              >
-                Keep Existing (Cancel)
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmAction}
-                className="btn btn-primary flex-1 py-3 text-sm font-semibold"
-              >
-                Add Separate
-              </button>
+            <div className="space-y-2">
+              {onCheckOutExisting && !existingCheckedOut && (
+                <button
+                  type="button"
+                  onClick={onCheckOutExisting}
+                  className="btn btn-primary w-full py-3 text-sm font-semibold flex items-center justify-center gap-2"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Record Sign-Out &amp; Duration</span>
+                </button>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={onCancel}
+                  className="btn btn-secondary flex-1 py-3 text-sm font-semibold"
+                >
+                  Keep Existing (Cancel)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmAction}
+                  className="btn btn-outline flex-1 py-3 text-sm font-semibold"
+                >
+                  Add Separate
+                </button>
+              </div>
             </div>
           ) : (
             <div className="flex gap-2">

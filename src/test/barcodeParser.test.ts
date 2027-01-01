@@ -16,8 +16,8 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     const result = parseBarcodePayload(fixture);
     expect(result.status).toBe('success');
     expect(result.displayName).toBe('DOE, JOHN A');
-    expect(result.unit).toBe('US Air Force');
-    // Ensure no sensitive fields like EDIPI are included in result object
+    // Strict Name-Only mode: branch/unit, EDIPI, SSN, and raw payload are never retained
+    expect(result.unit).toBeUndefined();
     expect(result).not.toHaveProperty('edipi');
     expect(result).not.toHaveProperty('ssn');
     expect(result).not.toHaveProperty('rawPayload');
@@ -56,7 +56,7 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     expect(result.displayName).toBe('GAKURIA, MARTIN B');
     expect(result.displayName).not.toContain('GGAKURIA');
     expect(result.displayName).not.toContain('KMARTIN');
-    expect(result.unit).toBe('US Army');
+    expect(result.unit).toBeUndefined();
   });
 
   it('parses 88-character CAC fixture without middle initial (Version 1)', () => {
@@ -67,7 +67,7 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     const result = parseRealCacBarcode(fixture88);
     expect(result.status).toBe('success');
     expect(result.displayName).toBe('SMITH, JANE');
-    expect(result.unit).toBe('US Army');
+    expect(result.unit).toBeUndefined();
   });
 
   it('handles names with hyphens and apostrophes cleanly without altering spelling', () => {
@@ -79,7 +79,7 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     const result = parseRealCacBarcode(payload);
     expect(result.status).toBe('success');
     expect(result.displayName).toBe("O'CONNOR, MARY-JANE E");
-    expect(result.unit).toBe('US Marine Corps');
+    expect(result.unit).toBeUndefined();
   });
 
   it('extracts valid CAC barcode when wrapped by hardware scanner prefixes/suffixes', () => {
@@ -89,7 +89,7 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     const result = parseRealCacBarcode(wrappedPayload);
     expect(result.status).toBe('success');
     expect(result.displayName).toBe('RIVERA, ALEX J');
-    expect(result.unit).toBe('US Navy');
+    expect(result.unit).toBeUndefined();
   });
 
   it('strips ISO/IEC 15424 AIM Symbology IDs (]L0, ]L1, ]L2) without shifting fixed-width offsets', () => {
@@ -102,13 +102,32 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     const result = parseRealCacBarcode(aimWrapped);
     expect(result.status).toBe('success');
     expect(result.displayName).toBe("O'CONNOR, MARY-JANE E");
-    expect(result.unit).toBe('US Air Force');
+    expect(result.unit).toBeUndefined();
 
     // Also verify quoted CLI output from an external Windows scanner .exe
     const cliQuoted = `"${validCac}"\r\n`;
     const resultQuoted = parseRealCacBarcode(cliQuoted);
     expect(resultQuoted.status).toBe('success');
     expect(resultQuoted.displayName).toBe("O'CONNOR, MARY-JANE E");
+  });
+
+  it('parses right-trimmed CAC payloads (scanner stripped trailing spaces) and Caps-Lock inverted version char', () => {
+    const full = createSyntheticCac89String('JOHN', 'DOE', ' ', 'A').replace(/0{12} $/, '            ');
+    const trimmed = full.replace(/ +$/, '');
+    expect(trimmed.length).toBeLessThan(88);
+    const r = parseRealCacBarcode(trimmed);
+    expect(r.status).toBe('success');
+    expect(r.displayName).toBe('DOE, JOHN');
+
+    const lower = 'n' + createSyntheticCac89String('JANE', 'ROE', 'Q', 'N').slice(1);
+    expect(parseRealCacBarcode(lower).displayName).toBe('ROE, JANE Q');
+  });
+
+  it('parses DoD IDUS sponsor/dependent PDF417', () => {
+    const payload = 'IDUS3XXXX1' + 'SMITH, JANE M'.padEnd(27, ' ') + '123456789';
+    const r = parseRealCacBarcode(payload);
+    expect(r.status).toBe('success');
+    expect(r.displayName).toBe('SMITH, JANE M');
   });
 
   it('detects AIM-prefixed Code 39 back barcode cleanly', () => {
@@ -134,12 +153,12 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     expect(result.displayName).toBeUndefined();
   });
 
-  it('parses synthetic test fixtures with SYNTHETIC:CAC: prefix and flags isSynthetic', () => {
+  it('parses synthetic test fixtures with SYNTHETIC:CAC: prefix in Name-Only mode and flags isSynthetic', () => {
     const raw = 'SYNTHETIC:CAC:TAYLOR:ROBERT:M:US Navy';
     const result = parseSyntheticBarcode(raw);
     expect(result.status).toBe('success');
     expect(result.displayName).toBe('TAYLOR, ROBERT M');
-    expect(result.unit).toBe('US Navy');
+    expect(result.unit).toBeUndefined();
     expect(result.isSynthetic).toBe(true);
   });
 

@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { Attendee } from '../types';
-import { Search, Trash2, Edit3, Check, X, Undo, Users } from 'lucide-react';
+import { formatDurationMinutes } from '../services/attendanceMetrics';
+import { Search, Trash2, Edit3, Check, X, Undo, Users, LogOut } from 'lucide-react';
 
 interface AttendanceListProps {
   attendees: Attendee[];
   includeUnitField: boolean;
   onUpdateAttendee: (id: string, newDisplayName: string, newUnit?: string) => void;
+  onCheckOutAttendee?: (id: string) => void;
   onDeleteAttendee: (id: string) => void;
   onUndoLastCheckIn: () => void;
   canUndo: boolean;
@@ -15,6 +17,7 @@ export const AttendanceList: React.FC<AttendanceListProps> = ({
   attendees,
   includeUnitField,
   onUpdateAttendee,
+  onCheckOutAttendee,
   onDeleteAttendee,
   onUndoLastCheckIn,
   canUndo,
@@ -165,11 +168,43 @@ export const AttendanceList: React.FC<AttendanceListProps> = ({
                         {index + 1}.
                       </span>
                       <div className="min-w-0">
-                        <p className="font-mono font-bold text-foreground text-sm truncate">
-                          {attendee.displayName}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-mono font-bold text-foreground text-sm truncate">
+                            {attendee.displayName}
+                          </p>
+                          {attendee.attendanceStatus === 'late' && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+                              LATE
+                            </span>
+                          )}
+                          {attendee.attendanceStatus === 'on_time' && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                              ON TIME
+                            </span>
+                          )}
+                          {attendee.gateLabel && (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
+                              {attendee.gateLabel}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground mt-0.5">
-                          <span>{timeStr}</span>
+                          <span>In {timeStr}</span>
+                          {attendee.checkOutTimestamp && (
+                            <>
+                              <span>&bull;</span>
+                              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                Out{' '}
+                                {new Date(attendee.checkOutTimestamp).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                                {attendee.durationMinutes !== undefined
+                                  ? ` (${formatDurationMinutes(attendee.durationMinutes)})`
+                                  : ''}
+                              </span>
+                            </>
+                          )}
                           <span>&bull;</span>
                           <span className="capitalize">{attendee.entryMethod}</span>
                           {attendee.unit && (
@@ -183,6 +218,18 @@ export const AttendanceList: React.FC<AttendanceListProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1 self-end sm:self-center">
+                      {onCheckOutAttendee && !attendee.checkOutTimestamp && (
+                        <button
+                          type="button"
+                          onClick={() => onCheckOutAttendee(attendee.id)}
+                          title="Record Sign-Out Time & Duration"
+                          aria-label={`Sign out ${attendee.displayName}`}
+                          className="btn btn-outline text-[11px] py-1 px-2 text-emerald-700 dark:text-emerald-300 flex items-center gap-1"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          <span>Sign Out</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => startEdit(attendee)}

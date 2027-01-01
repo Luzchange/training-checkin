@@ -26,7 +26,7 @@ class PcscNfcBridge {
       state: 'idle',
       readers: [],
       selectedReader: '',
-      message: 'Panasonic FZ-M1 NFC / Windows PC/SC listener is idle.',
+      message: 'Windows Smart Card / NFC listener is idle.',
     };
   }
 
@@ -160,7 +160,7 @@ class PcscNfcBridge {
       this.emitStatus({
         state: 'listening',
         selectedReader: readerFilter || '',
-        message: 'Starting Windows PC/SC NFC listener (Panasonic FZ-M1 compatible)...',
+        message: 'Starting Windows Smart Card / NFC listener...',
       });
 
       this.rl = readline.createInterface({

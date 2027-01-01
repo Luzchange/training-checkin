@@ -5,6 +5,7 @@
  */
 
 import { NfcCardEvent, NfcReaderInfo, NfcStatus } from '../services/nfcParser';
+import { PhoneBridgeStatus, PhoneScanEvent } from '../services/phoneCompanionService';
 
 export type ExternalScannerState = 'idle' | 'running' | 'stopped' | 'error';
 
@@ -46,6 +47,22 @@ export interface DesktopAppPrefs {
   alwaysOnTop: boolean;
   minimizeToTray: boolean;
   launchAtLogin: boolean;
+  googleDriveFolder?: string;
+}
+
+export interface GoogleDriveInfo {
+  detectedPath: string;
+  savedFolder: string;
+  activeFolder: string;
+}
+
+export interface GoogleDriveSaveResult {
+  saved: boolean;
+  mode?: 'drive_folder' | 'drive_web';
+  filePath?: string;
+  driveFolder?: string;
+  cancelled?: boolean;
+  error?: string;
 }
 
 export interface DesktopAppInfo {
@@ -84,6 +101,7 @@ export type DesktopCommand =
   | 'scanner-camera'
   | 'scanner-hardware'
   | 'scanner-nfc'
+  | 'scanner-phone'
   | 'manual-entry'
   | 'open-desktop-settings'
   | 'open-privacy-settings';
@@ -99,6 +117,7 @@ export interface DesktopBridgeApi {
   createAllShortcuts?: () => Promise<AllShortcutsResult>;
   updateDesktopPrefs?: (prefs: Partial<DesktopAppPrefs>) => Promise<DesktopAppInfo>;
   toggleFullScreen?: () => Promise<DesktopAppInfo>;
+  toggleMaximize?: () => Promise<DesktopAppInfo>;
   setUnsavedAttendeeGuard?: (count: number) => Promise<boolean>;
   onDesktopCommand?: (callback: (command: DesktopCommand) => void) => () => void;
   onShortcutInfoUpdated?: (callback: (info: DesktopAppInfo) => void) => () => void;
@@ -115,13 +134,46 @@ export interface DesktopBridgeApi {
   onStatusChange: (callback: (status: ExternalScannerStatus) => void) => () => void;
   saveCsvFile: (defaultFilename: string, csvContent: string) => Promise<SaveCsvResult>;
 
-  // Panasonic FZ-M1 / Windows PC/SC NFC Reader Bridge
+  // Office Google Drive Roster Integration & Native PDF Export
+  getGoogleDriveInfo?: () => Promise<GoogleDriveInfo>;
+  selectGoogleDriveFolder?: () => Promise<GoogleDriveInfo>;
+  saveRosterToGoogleDrive?: (options: {
+    defaultFilename: string;
+    content: string;
+    openDriveWeb?: boolean;
+    revealInExplorer?: boolean;
+  }) => Promise<GoogleDriveSaveResult>;
+  openGoogleWorkspaceUrl?: (target: 'drive' | 'sheets') => Promise<{ ok: boolean }>;
+  autoSaveRosterSilent?: (
+    defaultFilename: string,
+    content: string
+  ) => Promise<{ saved: boolean; filePath?: string; error?: string }>;
+  postGoogleSheetsWebhook?: (
+    webhookUrl: string,
+    jsonBody: string
+  ) => Promise<{ ok: boolean; status?: number; error?: string }>;
+  savePdfFile?: (options: {
+    defaultFilename: string;
+    landscape?: boolean;
+    saveToGoogleDrive?: boolean;
+  }) => Promise<SaveCsvResult>;
+
+  // Windows PC/SC Smart Card & NFC Reader Bridge
   listNfcReaders: () => Promise<NfcReaderInfo[]>;
   startNfcReader: (readerFilter?: string) => Promise<NfcStatus>;
   stopNfcReader: () => Promise<NfcStatus>;
   getNfcStatus: () => Promise<NfcStatus>;
   onNfcCard: (callback: (event: NfcCardEvent) => void) => () => void;
   onNfcStatusChange: (callback: (status: NfcStatus) => void) => () => void;
+
+  // Phone-to-EXE Local LAN / Hotspot Scanner Bridge
+  getPhoneBridgeStatus?: () => Promise<PhoneBridgeStatus>;
+  startPhoneBridge?: () => Promise<PhoneBridgeStatus>;
+  stopPhoneBridge?: () => Promise<PhoneBridgeStatus>;
+  regeneratePhonePin?: () => Promise<PhoneBridgeStatus>;
+  setPhonePrimaryIp?: (ip: string) => Promise<PhoneBridgeStatus>;
+  onPhoneScan?: (callback: (event: PhoneScanEvent) => void) => () => void;
+  onPhoneStatusChange?: (callback: (status: PhoneBridgeStatus) => void) => () => void;
 }
 
 declare global {

@@ -31,7 +31,7 @@ describe('UI Components Integration', () => {
       screen.getByText(/follow their local procedures before using this application/i)
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: /Create Training Session/i })
+      screen.getByRole('button', { name: /Create Custom Training Session/i })
     ).toBeInTheDocument();
   });
 

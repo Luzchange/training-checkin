@@ -3,7 +3,14 @@
 > **Developed by Guru**  
 > **Disclaimer:** This application does not record any data locally (runs in memory only by default unless you explicitly export a file or enable optional local session storage). Members must follow their local procedures before using this application.
 
-A privacy-first attendance check-in application (Windows Portable `.exe`, Android, and Web) supporting **back-camera ID scanning** (DoD CAC front PDF417 & Driver's License / State ID back AAMVA PDF417 with rear-camera auto-lock, device picker, HD autofocus/zoom, and still-frame snap decode), **Panasonic Toughpad FZ-M1 NFC** (Windows PC/SC `winscard.dll`), **USB/Bluetooth 2D HID barcode scanners**, **external Windows scanner `.exe` bridges**, and manual entry fallback.
+A privacy-first, **Name-Only** attendance check-in application (Windows Full Installer `.exe`, Portable `.exe`, Android `.apk`, and Web) supporting **Phone-to-`.exe` wireless CAC scanning via QR** (pair your Android `.apk` or iPhone/Android browser over Wi-Fi or Mobile Hotspot), **Universal Windows Smart Card & NFC Readers** (`winscard.dll` contact + contactless), **back-camera ID scanning** (DoD CAC front PDF417, Uniformed Services `IDUS`, & Driver's License / State ID AAMVA PDF417), **USB/Bluetooth 2D HID barcode scanners**, **Office Google Drive / Google Sheets / Excel (`.xls`) & CSV export**, and manual entry fallback.
+
+## 📱➡️💻 Use Your Phone to Scan CACs Directly into Check-in `.exe`
+
+1. Launch **`Check-in`** on your Windows laptop or desktop and open the **`Phone → .exe`** scanner tab.
+2. Connect your phone and Windows PC to the same Wi-Fi network — or turn on **Mobile Hotspot** on either your phone or Windows laptop for **100% offline field pairing** (zero internet required).
+3. Scan the **216×216 QR Code** displayed in the Windows `.exe` with your **iPhone/Android Camera app** (or inside the **Check-in Android `.apk`**) to load the IP address and 6-digit PIN automatically.
+4. Scan the **front 2D PDF417 barcode** on any CAC with your phone's autofocus rear camera. The phone extracts **ONLY the cardholder's Name (`LAST, FIRST M`)** locally, discards all ID numbers on the phone, and beams **Name Only** straight into your `.exe` attendance roster!
 
 ## ⬇️ Windows Installer & Portable `.exe` Downloads
 
@@ -46,9 +53,9 @@ Outputs `release/Check-in-Setup.exe` (full Windows NSIS installer), `release/Che
    * Card photographs or camera frames (held transiently in memory only while decoding a frame).
    * Raw barcode payload strings (parsed immediately in memory into approved fields and discarded).
    * Full card identifiers, Social Security Numbers (SSN), DoD ID / EDIPI numbers, birth dates, or card serial numbers.
-3. **Minimum Data Retention:**
-   * Attendee records contain only: Application-generated Record ID (UUID v4), Display Name (e.g., `DOE, JOHN A`), Check-in Timestamp (ISO 8601 with timezone), Entry Method (`scan` or `manual`), and Session ID.
-   * Unit/Branch is optional and only retained if explicitly enabled by the event organizer.
+3. **Strict Name-Only CAC Retention:**
+   * CAC & ID scans extract **ONLY** the Cardholder Display Name (e.g., `DOE, JOHN A`), discarding Branch, Rank, EDIPI / DoD ID, SSN, DOB, and Card Serial immediately in memory.
+   * Attendee records contain only: Application-generated Record ID (UUID v4), Display Name, Check-in Timestamp (ISO 8601 with timezone), Entry Method (`scan` or `manual`), and Session ID.
 4. **Memory-First Default:**
    * Attendance records default to in-memory state. Closing or reloading the browser page clears session data unless the organizer explicitly chooses *"Save this session on this device"*.
    * If local persistence is enabled, browser `localStorage` is used with a configurable automatic retention expiration (12h, 24h, 72h, or 7 days) and is purged automatically on startup.
@@ -70,8 +77,8 @@ Outputs `release/Check-in-Setup.exe` (full Windows NSIS installer), `release/Che
 * **Driver's License / State ID Back Barcode (Supported):** Standard **AAMVA CDS (v1–v10) PDF417** 2D barcode on the back of US/Canadian State IDs and Driver's Licenses.
   * **Retained Fields:** Cardholder Family Name (`DCS`/`DAB`), First/Given Name (`DAC`/`DCT`/`DAA`), and Middle Initial (`DAD`).
   * **Discarded Fields:** License/ID Number (`DAQ`), Date of Birth (`DBB`), Street Address (`DAG`), and all other PII fields.
-* **Back Camera Auto-Lock & Multi-Pass Decode:** Automatically targets the rear/back camera on Windows tablets (Toughpad FZ-M1, Surface, etc.) and mobile devices at Full HD (`1920x1080`), filters out Windows Hello IR sensors, provides an explicit camera dropdown, continuous autofocus, hardware zoom slider, and a **Snap ID** high-contrast still-frame decoder.
-* **Panasonic Toughpad FZ-M1 NFC / Windows PC/SC:** Uses native Windows `winscard.dll` to detect integrated FZ-M1 contactless NFC / PC/SC smart card readers, read PIN-free NIST SP 800-73 PIV/CAC certificates (`5FC101`/`5FC105`) and NFC Forum Type 4 NDEF text badges, and immediately discard numeric EDIPI identifiers before crossing IPC.
+* **Back Camera Auto-Lock & Multi-Pass Decode:** Automatically targets the rear/back camera on Windows tablets/laptops and mobile devices at Full HD (`1920x1080`), filters out Windows Hello IR sensors, provides an explicit camera dropdown, continuous autofocus, hardware zoom slider, and a **Snap ID** high-contrast still-frame decoder.
+* **Universal Windows Smart Card / NFC (PC/SC):** Uses native Windows `winscard.dll` to detect USB and built-in smart card & contactless NFC readers, read PIN-free NIST SP 800-73 PIV/CAC certificates (`5FC101`/`5FC105`) and NFC Forum Type 4 NDEF text badges, and immediately discard numeric EDIPI identifiers before crossing IPC.
 * **Back Barcode (Not Supported for Names):** The linear 1D **Code 39** barcode on the back of the card typically encodes only an EDIPI/personnel number and does not contain the cardholder's name. Operators are instructed to scan the front barcode.
 * **Uncertainty & Fallback:** Variations in newer CAC formats, NextGen cards, or damaged barcodes fail safely with a notification: *"Barcode format not recognized as a verified front CAC barcode. Please use manual entry."* Guessed parsing is never passed off as verified.
 

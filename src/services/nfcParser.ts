@@ -1,12 +1,12 @@
 /**
- * Contactless NFC & Windows PC/SC (Panasonic Toughpad FZ-M1) Card Payload Parser
+ * Contactless NFC & Windows PC/SC Card Payload Parser
  *
  * STANDARDS SUPPORTED:
  * - NIST SP 800-73 (PIV / DoD CAC) X.509 Card Authentication (5FC101, PIN-free contactless)
  *   & PIV Authentication (5FC105) Subject CN parsing (e.g., "LAST.FIRST.MIDDLE.EDIPI").
  * - NFC Forum Type 4 Tag (ISO/IEC 14443-4) NDEF Well-Known Text ('T') records.
- * - Windows PC/SC Smart Card API (winscard.dll) reader identification, prioritizing
- *   Panasonic Toughpad FZ-M1 integrated NFC/contactless modules (NXP/Identiv/CCID).
+ * - Windows PC/SC Smart Card API (winscard.dll) reader identification for USB Contact
+ *   Smart Card readers and integrated Contactless / NFC modules.
  *
  * PRIVACY & SECURITY RULES:
  * 1. Immediately strip numeric EDIPI / DoD ID suffixes from X.509 Common Names.
@@ -20,7 +20,7 @@ import { formatDisplayName, parseBarcodePayload } from './barcodeParser';
 export interface NfcReaderInfo {
   name: string;
   isContactless: boolean;
-  isPanasonicFzM1Match: boolean;
+  isPanasonicFzM1Match?: boolean;
   cardPresent: boolean;
 }
 
@@ -42,36 +42,33 @@ export interface NfcStatus {
 }
 
 /**
- * Identifies Panasonic Toughpad/Toughbook FZ-M1 integrated NFC / contactless
- * PC/SC smart card reader names reported by Windows winscard.dll.
+ * Identifies contactless / NFC PC/SC smart card reader names reported by Windows winscard.dll.
  */
-export function isPanasonicFzM1ReaderName(readerName: string): boolean {
+export function isContactlessReaderName(readerName: string): boolean {
   if (!readerName) return false;
   const lower = readerName.toLowerCase();
   return (
-    lower.includes('panasonic') ||
-    lower.includes('fz-m1') ||
-    lower.includes('toughpad') ||
     lower.includes('nxp') ||
     lower.includes('pn54') ||
     lower.includes('pn71') ||
     (lower.includes('identiv') && (lower.includes('cl') || lower.includes('nfc') || lower.includes('contactless'))) ||
     lower.includes('contactless') ||
     lower.includes('nfc') ||
-    lower.includes('picc')
+    lower.includes('picc') ||
+    lower.includes('acr122')
   );
 }
 
 /**
- * Picks the best default PC/SC reader, preferring Panasonic FZ-M1 / contactless NFC readers.
+ * Picks the best default PC/SC reader across all connected Windows Smart Card & NFC readers.
  */
 export function selectPreferredNfcReader(readers: NfcReaderInfo[], savedReader?: string): string {
   if (!readers.length) return '';
   if (savedReader && readers.some((r) => r.name === savedReader)) {
     return savedReader;
   }
-  const panasonicMatch = readers.find((r) => r.isPanasonicFzM1Match);
-  if (panasonicMatch) return panasonicMatch.name;
+  const withCard = readers.find((r) => r.cardPresent);
+  if (withCard) return withCard.name;
   const contactless = readers.find((r) => r.isContactless);
   if (contactless) return contactless.name;
   return readers[0].name;
@@ -87,6 +84,8 @@ export function selectPreferredNfcReader(readers: NfcReaderInfo[], savedReader?:
  * - "O'CONNOR.MARY-JANE.1234567890" -> "O'CONNOR, MARY-JANE"
  * - "SMITH.JANE.MARIE.1234567890" -> "SMITH, JANE M"
  */
+const GENERATIONAL_SUFFIXES = new Set(['JR', 'SR', 'II', 'III', 'IV', 'V']);
+
 export function parsePivSubjectCn(rawSubjectOrCn: string): BarcodeParseResult {
   if (!rawSubjectOrCn || typeof rawSubjectOrCn !== 'string') {
     return {
@@ -98,7 +97,8 @@ export function parsePivSubjectCn(rawSubjectOrCn: string): BarcodeParseResult {
   let cn = rawSubjectOrCn.trim();
 
   // If a full X.509 Distinguished Name was passed, extract the CN= component
-  const cnMatch = cn.match(/(?:^|,\s*)CN\s*=\s*([^,]+)/i);
+  // (handles comma or plus multi-valued RDN separators)
+  const cnMatch = cn.match(/(?:^|[,+]\s*)CN\s*=\s*([^,+]+)/i);
   if (cnMatch) {
     cn = cnMatch[1].trim();
   }
@@ -108,7 +108,10 @@ export function parsePivSubjectCn(rawSubjectOrCn: string): BarcodeParseResult {
     cn = cn.slice(1, -1).trim();
   }
 
-  // Standard DoD CAC / PIV dot-separated format: LAST.FIRST[.MIDDLE][.EDIPI]
+  // Strip trailing parenthetical affiliation notes in federal PIV subjects, e.g. "(Affiliate)"
+  cn = cn.replace(/\s*\([^)]*\)\s*$/, '').trim();
+
+  // Standard DoD CAC / PIV dot-separated format: LAST.FIRST[.MIDDLE][.SUFFIX][.EDIPI]
   if (cn.includes('.')) {
     const rawParts = cn
       .split('.')
@@ -119,9 +122,25 @@ export function parsePivSubjectCn(rawSubjectOrCn: string): BarcodeParseResult {
     const alphaParts = rawParts.filter((p) => !/^\d+$/.test(p));
 
     if (alphaParts.length >= 2) {
-      const last = alphaParts[0];
+      let last = alphaParts[0];
       const first = alphaParts[1];
-      const middleRaw = alphaParts.length >= 3 ? alphaParts[2] : '';
+      let middleRaw = '';
+
+      if (alphaParts.length === 3) {
+        const thirdUpper = alphaParts[2].replace(/\./g, '').toUpperCase();
+        if (GENERATIONAL_SUFFIXES.has(thirdUpper)) {
+          last = `${last} ${thirdUpper}`;
+        } else {
+          middleRaw = alphaParts[2];
+        }
+      } else if (alphaParts.length >= 4) {
+        middleRaw = alphaParts[2];
+        const fourthUpper = alphaParts[3].replace(/\./g, '').toUpperCase();
+        if (GENERATIONAL_SUFFIXES.has(fourthUpper)) {
+          last = `${last} ${fourthUpper}`;
+        }
+      }
+
       const middleInitial = middleRaw ? middleRaw.charAt(0) : '';
       const displayName = formatDisplayName(first, last, middleInitial);
 
@@ -129,9 +148,9 @@ export function parsePivSubjectCn(rawSubjectOrCn: string): BarcodeParseResult {
         return {
           status: 'success',
           displayName,
-          rawSymbology: 'NFC / PC/SC (PIV/CAC X.509)',
+          rawSymbology: 'PC/SC Smart Card (PIV/CAC X.509)',
           uncertaintyWarning:
-            'Read locally via Windows PC/SC NFC/Smart Card interface (EDIPI discarded). Verify attendee name.',
+            'Read locally via Windows PC/SC CAC/Smart Card interface (EDIPI discarded). Verify attendee name.',
         };
       }
     }
@@ -145,9 +164,9 @@ export function parsePivSubjectCn(rawSubjectOrCn: string): BarcodeParseResult {
       return {
         status: 'success',
         displayName,
-        rawSymbology: 'NFC / PC/SC (PIV X.509)',
+        rawSymbology: 'PC/SC Smart Card (PIV X.509)',
         uncertaintyWarning:
-          'Read locally via Windows PC/SC NFC/Smart Card interface. Verify attendee name.',
+          'Read locally via Windows PC/SC CAC/Smart Card interface. Verify attendee name.',
       };
     }
   }
@@ -177,8 +196,8 @@ export function parseNfcNdefText(rawText: string): BarcodeParseResult {
 
   const trimmed = rawText.trim();
 
-  // Check if the NDEF text contains a standard CAC / synthetic payload
-  const standardParse = parseBarcodePayload(trimmed);
+  // Check if the NDEF text contains a standard CAC / synthetic payload (pass rawText before trimming trailing MI spaces!)
+  const standardParse = parseBarcodePayload(rawText);
   if (standardParse.status === 'success') {
     return {
       ...standardParse,
@@ -188,20 +207,18 @@ export function parseNfcNdefText(rawText: string): BarcodeParseResult {
     };
   }
 
-  // Structured Check-in NFC badge format: CHECKIN:LAST:FIRST[:MI[:UNIT]]
+  // Structured Check-in NFC badge format: CHECKIN:LAST:FIRST[:MI] (Name-only retention)
   if (trimmed.toUpperCase().startsWith('CHECKIN:')) {
     const parts = trimmed.split(':');
     const last = parts[1] || '';
     const first = parts[2] || '';
     const mi = parts[3] || '';
-    const unit = parts[4] ? parts[4].trim() : undefined;
     const displayName = formatDisplayName(first, last, mi);
     if (displayName) {
       return {
         status: 'success',
         displayName,
-        unit,
-        rawSymbology: 'NFC NDEF (Check-in Badge)',
+        rawSymbology: 'NFC NDEF (Check-in Badge • Name Only)',
       };
     }
   }

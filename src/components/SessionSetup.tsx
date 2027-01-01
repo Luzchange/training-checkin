@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { TrainingSession } from '../types';
+import { addMinutesToTimeStr } from '../services/attendanceMetrics';
 import { Calendar, Clock, MapPin, User, ArrowLeft, ArrowRight, ShieldAlert } from 'lucide-react';
 
 interface SessionSetupProps {
@@ -10,9 +11,11 @@ interface SessionSetupProps {
 export const SessionSetup: React.FC<SessionSetupProps> = ({ onSessionCreated, onCancel }) => {
   const today = new Date().toISOString().split('T')[0];
 
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(`Training Check-In (${today})`);
   const [date, setDate] = useState(today);
   const [startTime, setStartTime] = useState('');
+  const [lateCutoffTime, setLateCutoffTime] = useState('');
+  const [enableCheckOutMode, setEnableCheckOutMode] = useState(false);
   const [instructor, setInstructor] = useState('');
   const [location, setLocation] = useState('');
   const [includeUnit, setIncludeUnit] = useState(false);
@@ -39,6 +42,8 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({ onSessionCreated, on
       title: title.trim(),
       date: date.trim(),
       startTime: startTime.trim() || undefined,
+      lateCutoffTime: lateCutoffTime.trim() || undefined,
+      enableCheckOutMode,
       instructor: instructor.trim() || undefined,
       location: location.trim() || undefined,
       createdAt: new Date().toISOString(),
@@ -122,12 +127,58 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({ onSessionCreated, on
                 id="session-time"
                 type="time"
                 value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setStartTime(val);
+                  if (val && !lateCutoffTime) {
+                    setLateCutoffTime(addMinutesToTimeStr(val, 5));
+                  }
+                }}
                 className="input w-full pl-9"
               />
               <Clock className="w-4 h-4 absolute left-3 top-3 text-muted-foreground pointer-events-none" />
             </div>
           </div>
+        </div>
+
+        {/* Late Arrival Cutoff Time */}
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <label htmlFor="session-late-cutoff" className="block text-sm font-medium text-foreground">
+              Late Arrival Cutoff Time (Optional)
+            </label>
+            {startTime && (
+              <div className="flex items-center gap-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setLateCutoffTime(addMinutesToTimeStr(startTime, 5))}
+                  className="text-primary hover:underline px-1"
+                >
+                  +5m grace
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLateCutoffTime(addMinutesToTimeStr(startTime, 15))}
+                  className="text-primary hover:underline px-1"
+                >
+                  +15m grace
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="relative">
+            <input
+              id="session-late-cutoff"
+              type="time"
+              value={lateCutoffTime}
+              onChange={(e) => setLateCutoffTime(e.target.value)}
+              className="input w-full pl-9"
+            />
+            <Clock className="w-4 h-4 absolute left-3 top-3 text-muted-foreground pointer-events-none" />
+          </div>
+          <p className="text-[11px] text-muted-foreground mt-1">
+            Check-ins after this time are automatically tagged <strong>LATE</strong> (earlier/equal tagged <strong>ON TIME</strong>).
+          </p>
         </div>
 
         {/* Instructor */}
@@ -166,11 +217,27 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({ onSessionCreated, on
           </div>
         </div>
 
-        {/* Review Export Fields */}
-        <div className="pt-2 border-t border-border">
-          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-            Attendee Data Retention Settings
+        {/* Review Export Fields & Check-Out Mode */}
+        <div className="pt-2 border-t border-border space-y-2.5">
+          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
+            Attendance &amp; Retention Options
           </p>
+          <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-border bg-card cursor-pointer">
+            <div className="text-xs pr-2">
+              <span className="font-semibold block text-foreground mb-0.5">
+                Enable Check-Out &amp; Duration Tracking (2nd Scan = Sign-Out)
+              </span>
+              <span className="text-muted-foreground block leading-relaxed">
+                Scanning an attendee a second time records their Sign-Out time and calculates total training duration / credit hours. (You can also toggle this live at the end of class.)
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={enableCheckOutMode}
+              onChange={(e) => setEnableCheckOutMode(e.target.checked)}
+              className="checkbox w-5 h-5 flex-shrink-0 mt-0.5"
+            />
+          </label>
           <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-border bg-card cursor-pointer">
             <div className="text-xs pr-2">
               <span className="font-semibold block text-foreground mb-0.5">Include Unit / Organization field</span>

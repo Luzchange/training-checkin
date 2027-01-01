@@ -7,10 +7,10 @@
  *   raw barcode strings are not retained in memory between scans.
  */
 
-export const DEFAULT_HID_MAX_CHAR_INTERVAL_MS = 100;
+export const DEFAULT_HID_MAX_CHAR_INTERVAL_MS = 160;
 export const DEFAULT_HID_IDLE_FLUSH_MS = 220;
 export const DEFAULT_HID_MIN_ENTER_LENGTH = 14;
-export const DEFAULT_HID_MIN_AUTOFLUSH_LENGTH = 88;
+export const DEFAULT_HID_MIN_AUTOFLUSH_LENGTH = 75;
 export const DEFAULT_SCAN_DEBOUNCE_MS = 2500;
 
 /**

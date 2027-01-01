@@ -15,9 +15,24 @@ const {
 } = require('electron');
 const { ExternalScannerBridge, detectBundledScanners } = require('./scannerBridge.cjs');
 const { PcscNfcBridge } = require('./nfcBridge.cjs');
+const { PhoneCompanionBridge } = require('./phoneBridge.cjs');
 
 const APP_ID = 'com.luzchange.jmas.checkin';
 const SHORTCUT_NAME = 'Check-in';
+
+// Windows Desktop & Tablet Compatibility Hardening:
+// Prevents blank/black DirectComposition windows on older Intel HD Graphics drivers
+// and supports --safe-mode software rendering on locked-down enterprise workstations.
+const isTabletSafeMode =
+  process.argv.includes('--safe-mode') || process.env.CHECKIN_SAFE_MODE === '1';
+
+if (isTabletSafeMode) {
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('no-sandbox');
+} else if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('disable-features', 'DirectCompositionGpuOverlays');
+  app.commandLine.appendSwitch('disable-gpu-sandbox');
+}
 
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_ID);
@@ -37,14 +52,16 @@ const DEFAULT_DESKTOP_PREFS = {
   alwaysOnTop: false,
   minimizeToTray: false,
   launchAtLogin: false,
+  googleDriveFolder: '',
 };
 
 const DEFAULT_WINDOW_STATE = {
-  width: 940,
-  height: 840,
+  layoutVersion: 2,
+  width: 1366,
+  height: 860,
   x: undefined,
   y: undefined,
-  isMaximized: false,
+  isMaximized: true,
 };
 
 let mainWindow = null;
@@ -52,6 +69,7 @@ let tray = null;
 let isQuitting = false;
 let scannerBridge = null;
 let nfcBridge = null;
+let phoneBridge = null;
 let unsavedAttendeeCount = 0;
 let pendingLaunchAction = null;
 
@@ -174,6 +192,8 @@ function loadDesktopPrefs() {
       alwaysOnTop: Boolean(parsed.alwaysOnTop),
       minimizeToTray: Boolean(parsed.minimizeToTray),
       launchAtLogin,
+      googleDriveFolder:
+        typeof parsed.googleDriveFolder === 'string' ? parsed.googleDriveFolder : '',
     };
   } catch {
     return { ...DEFAULT_DESKTOP_PREFS };
@@ -193,6 +213,10 @@ function saveDesktopPrefs(nextPrefs) {
       typeof nextPrefs?.launchAtLogin === 'boolean'
         ? nextPrefs.launchAtLogin
         : current.launchAtLogin,
+    googleDriveFolder:
+      typeof nextPrefs?.googleDriveFolder === 'string'
+        ? nextPrefs.googleDriveFolder
+        : current.googleDriveFolder || '',
   };
 
   try {
@@ -227,7 +251,7 @@ function getDesktopAppInfo() {
   const prefs = loadDesktopPrefs();
   return {
     appName: app.getName() || 'Check-in',
-    appVersion: app.getVersion() || '1.1.0',
+    appVersion: app.getVersion() || '1.2.0',
     platform: process.platform,
     installMode: isPortableRun() ? 'portable' : 'installed',
     exePath: getTargetLaunchExecutable(),
@@ -246,6 +270,10 @@ function loadWindowState() {
     const filePath = getWindowStateFilePath();
     if (!fs.existsSync(filePath)) return { ...DEFAULT_WINDOW_STATE };
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    // Upgrade older narrow window-state files to full-screen maximized laptop default
+    if (parsed.layoutVersion !== 2) {
+      return { ...DEFAULT_WINDOW_STATE };
+    }
     const width =
       typeof parsed.width === 'number' && parsed.width >= 380 ? parsed.width : DEFAULT_WINDOW_STATE.width;
     const height =
@@ -286,6 +314,7 @@ function saveWindowState() {
     const isMaximized = mainWindow.isMaximized();
     const bounds = isMaximized ? mainWindow.getNormalBounds() : mainWindow.getBounds();
     const payload = {
+      layoutVersion: 2,
       width: bounds.width,
       height: bounds.height,
       x: bounds.x,
@@ -304,6 +333,7 @@ function parseJumpListArgs(argv) {
   if (argv.includes('--jump-new-session')) return 'new-session';
   if (argv.includes('--jump-back-camera')) return 'scanner-camera';
   if (argv.includes('--jump-nfc')) return 'scanner-nfc';
+  if (argv.includes('--jump-phone')) return 'scanner-phone';
   if (argv.includes('--jump-hardware')) return 'scanner-hardware';
   return null;
 }
@@ -349,10 +379,28 @@ function setupWindowsJumpList() {
           },
           {
             type: 'task',
-            title: 'FZ-M1 NFC Reader',
-            description: 'Open Check-in in Panasonic Toughpad FZ-M1 NFC mode',
+            title: 'Smart Card / NFC Reader',
+            description: 'Open Check-in in Name-Only Windows Smart Card & NFC mode',
             program: targetExe,
             args: '--jump-nfc',
+            iconPath,
+            iconIndex: 0,
+          },
+          {
+            type: 'task',
+            title: 'Phone -> .exe CAC Scanner',
+            description: 'Pair your phone via QR to scan CACs directly into Check-in (.exe)',
+            program: targetExe,
+            args: '--jump-phone',
+            iconPath,
+            iconIndex: 0,
+          },
+          {
+            type: 'task',
+            title: 'Check-in (Safe Mode)',
+            description: 'Launch Check-in with software rendering for older graphics drivers',
+            program: targetExe,
+            args: '--safe-mode',
             iconPath,
             iconIndex: 0,
           },
@@ -430,7 +478,7 @@ function showAboutDialog() {
       `Install Mode: ${info.installMode === 'installed' ? 'Windows Installed Application' : 'Windows Portable Executable'}`,
       'Developed by Guru',
       '',
-      'Supports Rear-Camera ID Barcode Scanning (DoD CAC & State ID / Driver License), Panasonic Toughpad FZ-M1 NFC (PC/SC), USB/Bluetooth HID Scanners, and External Windows Scanner .exe Bridges.',
+      'Supports Name-Only CAC & ID Scanning via Windows Smart Card / NFC (PC/SC), Phone-to-.exe QR Bridge, Back-Camera PDF417, USB/Bluetooth HID Scanners, and Office Google Drive Export.',
       '',
       'Privacy Guarantee: All camera frames, NFC taps, and attendance records are processed strictly locally on your device.',
     ].join('\n'),
@@ -462,7 +510,7 @@ function updateTrayMenu() {
       click: () => dispatchAppCommand('scanner-camera'),
     },
     {
-      label: 'FZ-M1 NFC Scanner',
+      label: 'Smart Card / NFC Scanner',
       click: () => dispatchAppCommand('scanner-nfc'),
     },
     { type: 'separator' },
@@ -689,9 +737,14 @@ function setupMenu() {
           click: () => dispatchAppCommand('scanner-hardware'),
         },
         {
-          label: 'Panasonic FZ-M1 NFC Reader',
+          label: 'Smart Card / NFC Reader',
           accelerator: 'CmdOrCtrl+3',
           click: () => dispatchAppCommand('scanner-nfc'),
+        },
+        {
+          label: 'Use Phone to Scan into .exe',
+          accelerator: 'CmdOrCtrl+4',
+          click: () => dispatchAppCommand('scanner-phone'),
         },
         { type: 'separator' },
         {
@@ -846,6 +899,20 @@ function setupIpc() {
     },
   });
 
+  phoneBridge = new PhoneCompanionBridge({
+    distDir: path.join(__dirname, '..', 'dist'),
+    onPhoneScan: (scanEvent) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('phone:scan', scanEvent);
+      }
+    },
+    onStatusChange: (status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('phone:status-changed', status);
+      }
+    },
+  });
+
   // Desktop Windows App & Shortcut Management IPC
   ipcMain.handle('desktop:get-app-info', () => {
     return getDesktopAppInfo();
@@ -883,6 +950,17 @@ function setupIpc() {
     return getDesktopAppInfo();
   });
 
+  ipcMain.handle('desktop:toggle-maximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMaximized()) {
+        mainWindow.unmaximize();
+      } else {
+        mainWindow.maximize();
+      }
+    }
+    return getDesktopAppInfo();
+  });
+
   ipcMain.handle('desktop:set-unsaved-guard', (_event, count) => {
     unsavedAttendeeCount = typeof count === 'number' && count > 0 ? Math.floor(count) : 0;
     return true;
@@ -902,6 +980,26 @@ function setupIpc() {
 
   ipcMain.handle('nfc:status', () => {
     return nfcBridge.getStatus();
+  });
+
+  ipcMain.handle('phone:status', () => {
+    return phoneBridge.getStatus();
+  });
+
+  ipcMain.handle('phone:start', async () => {
+    return phoneBridge.start();
+  });
+
+  ipcMain.handle('phone:stop', async () => {
+    return phoneBridge.stop();
+  });
+
+  ipcMain.handle('phone:regenerate-pin', () => {
+    return phoneBridge.regeneratePin();
+  });
+
+  ipcMain.handle('phone:set-primary-ip', (_event, ip) => {
+    return phoneBridge.setPrimaryIp(typeof ip === 'string' ? ip : '');
   });
 
   ipcMain.handle('scanner:select-exe', async () => {
@@ -964,10 +1062,13 @@ function setupIpc() {
           ? path.basename(defaultFilename.trim())
           : 'training-attendance.csv';
 
+      const isXls = /\.xls$/i.test(safeName);
       const res = await dialog.showSaveDialog(mainWindow, {
-        title: 'Save Training Attendance CSV',
+        title: isXls ? 'Save Training Attendance Excel File' : 'Save Training Attendance CSV',
         defaultPath: path.join(app.getPath('documents'), safeName),
-        filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }],
+        filters: isXls
+          ? [{ name: 'Excel Workbook (SpreadsheetML)', extensions: ['xls'] }]
+          : [{ name: 'CSV Spreadsheet', extensions: ['csv'] }],
       });
 
       if (res.canceled || !res.filePath) {
@@ -980,6 +1081,247 @@ function setupIpc() {
       return { saved: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
+
+  // ==========================================================================
+  // Office Google Drive Roster Export Integration
+  // Supports auto-detected Google Drive for Desktop (My Drive / Shared drives),
+  // custom pinned Office Drive folders, and one-click Google Drive / Sheets web launch.
+  // ==========================================================================
+  function detectLocalGoogleDriveFolder() {
+    const prefs = loadDesktopPrefs();
+    if (prefs.googleDriveFolder && fs.existsSync(prefs.googleDriveFolder)) {
+      return {
+        detectedPath: prefs.googleDriveFolder,
+        savedFolder: prefs.googleDriveFolder,
+        activeFolder: prefs.googleDriveFolder,
+      };
+    }
+
+    const candidates = [];
+    const userHome = app.getPath('home');
+    if (userHome) {
+      candidates.push(
+        path.join(userHome, 'Google Drive', 'My Drive'),
+        path.join(userHome, 'Google Drive'),
+        path.join(userHome, 'My Drive')
+      );
+    }
+
+    // Check mounted Google Drive for Desktop virtual drives (typically G:\My Drive or Shared drives)
+    const driveLetters = 'GHIJKLMNOPQRSTUVWXDEF'.split('');
+    for (const letter of driveLetters) {
+      candidates.push(`${letter}:\\My Drive`, `${letter}:\\Shared drives`);
+    }
+
+    const detected = candidates.find((p) => {
+      try {
+        return fs.existsSync(p) && fs.statSync(p).isDirectory();
+      } catch {
+        return false;
+      }
+    }) || '';
+
+    return {
+      detectedPath: detected,
+      savedFolder: prefs.googleDriveFolder || '',
+      activeFolder: detected,
+    };
+  }
+
+  ipcMain.handle('gdrive:get-info', () => {
+    return detectLocalGoogleDriveFolder();
+  });
+
+  ipcMain.handle('gdrive:select-folder', async () => {
+    if (!mainWindow) return detectLocalGoogleDriveFolder();
+    const current = detectLocalGoogleDriveFolder();
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Select Office Google Drive Sync Folder (My Drive or Shared Drive)',
+      defaultPath: current.activeFolder || app.getPath('documents'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (!res.canceled && res.filePaths.length > 0) {
+      saveDesktopPrefs({ googleDriveFolder: res.filePaths[0] });
+    }
+    return detectLocalGoogleDriveFolder();
+  });
+
+  ipcMain.handle(
+    'gdrive:save-roster',
+    async (_event, { defaultFilename, content, openDriveWeb, revealInExplorer }) => {
+      try {
+        const safeName =
+          typeof defaultFilename === 'string' && defaultFilename.trim()
+            ? path.basename(defaultFilename.trim())
+            : 'training-attendance.xls';
+
+        const driveInfo = detectLocalGoogleDriveFolder();
+        let targetFilePath = '';
+
+        if (driveInfo.activeFolder && !openDriveWeb) {
+          targetFilePath = path.join(driveInfo.activeFolder, safeName);
+          await fs.promises.writeFile(targetFilePath, String(content ?? ''), 'utf8');
+          if (revealInExplorer) {
+            shell.showItemInFolder(targetFilePath);
+          }
+          return {
+            saved: true,
+            mode: 'drive_folder',
+            filePath: targetFilePath,
+            driveFolder: driveInfo.activeFolder,
+          };
+        }
+
+        // Fallback or explicit Web Upload flow: save file and open Office Google Drive in browser
+        if (!mainWindow) {
+          return { saved: false, error: 'Window unavailable' };
+        }
+
+        const isXls = /\.xls$/i.test(safeName);
+        const saveRes = await dialog.showSaveDialog(mainWindow, {
+          title: driveInfo.activeFolder
+            ? 'Save Roster to Office Google Drive'
+            : 'Save Roster File for Office Google Drive Upload',
+          defaultPath: path.join(
+            driveInfo.activeFolder || app.getPath('documents'),
+            safeName
+          ),
+          filters: isXls
+            ? [{ name: 'Excel / Google Sheets Workbook (.xls)', extensions: ['xls'] }]
+            : [{ name: 'CSV Spreadsheet (.csv)', extensions: ['csv'] }],
+        });
+
+        if (saveRes.canceled || !saveRes.filePath) {
+          return { saved: false, cancelled: true };
+        }
+
+        targetFilePath = saveRes.filePath;
+        await fs.promises.writeFile(targetFilePath, String(content ?? ''), 'utf8');
+
+        if (openDriveWeb || !driveInfo.activeFolder) {
+          shell.showItemInFolder(targetFilePath);
+          await shell.openExternal('https://drive.google.com/drive/my-drive');
+          return {
+            saved: true,
+            mode: 'drive_web',
+            filePath: targetFilePath,
+          };
+        }
+
+        return {
+          saved: true,
+          mode: 'drive_folder',
+          filePath: targetFilePath,
+          driveFolder: path.dirname(targetFilePath),
+        };
+      } catch (err) {
+        return {
+          saved: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+  );
+
+  ipcMain.handle('gdrive:open-url', async (_event, target) => {
+    const allowedUrls = {
+      drive: 'https://drive.google.com/drive/my-drive',
+      sheets: 'https://sheets.google.com/create',
+    };
+    const url = allowedUrls[target] || allowedUrls.drive;
+    await shell.openExternal(url);
+    return { ok: true };
+  });
+
+  ipcMain.handle('gdrive:auto-save-silent', async (_event, { defaultFilename, content }) => {
+    try {
+      const driveInfo = detectLocalGoogleDriveFolder();
+      if (!driveInfo.activeFolder) {
+        return { saved: false, error: 'No local Google Drive folder configured' };
+      }
+      const safeName =
+        typeof defaultFilename === 'string' && defaultFilename.trim()
+          ? path.basename(defaultFilename.trim())
+          : 'training-attendance.xls';
+      const filePath = path.join(driveInfo.activeFolder, safeName);
+      await fs.promises.writeFile(filePath, String(content ?? ''), 'utf8');
+      return { saved: true, filePath };
+    } catch (err) {
+      return { saved: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle('gdrive:post-webhook', async (_event, { webhookUrl, jsonBody }) => {
+    try {
+      const trimmed = typeof webhookUrl === 'string' ? webhookUrl.trim() : '';
+      if (
+        !/^https:\/\/script\.google(?:usercontent)?\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec(?:\?.*)?$/i.test(
+          trimmed
+        )
+      ) {
+        return { ok: false, error: 'Only verified https://script.google.com/macros/s/.../exec URLs are allowed.' };
+      }
+      const res = await fetch(trimmed, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: String(jsonBody ?? '{}'),
+        redirect: 'follow',
+      });
+      return { ok: res.ok || res.status === 302, status: res.status };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle(
+    'export:save-pdf',
+    async (_event, { defaultFilename, landscape, saveToGoogleDrive }) => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        return { saved: false, error: 'Window unavailable' };
+      }
+      try {
+        const safeName =
+          typeof defaultFilename === 'string' && defaultFilename.trim()
+            ? path.basename(defaultFilename.trim())
+            : 'training-roster.pdf';
+
+        let targetPath = '';
+        if (saveToGoogleDrive) {
+          const driveInfo = detectLocalGoogleDriveFolder();
+          if (driveInfo.activeFolder) {
+            targetPath = path.join(driveInfo.activeFolder, safeName);
+          }
+        }
+
+        if (!targetPath) {
+          const driveInfo = detectLocalGoogleDriveFolder();
+          const saveRes = await dialog.showSaveDialog(mainWindow, {
+            title: 'Save Official PDF Document',
+            defaultPath: path.join(
+              driveInfo.activeFolder || app.getPath('documents'),
+              safeName
+            ),
+            filters: [{ name: 'PDF Document (.pdf)', extensions: ['pdf'] }],
+          });
+          if (saveRes.canceled || !saveRes.filePath) {
+            return { saved: false, cancelled: true };
+          }
+          targetPath = saveRes.filePath;
+        }
+
+        const pdfBuffer = await mainWindow.webContents.printToPDF({
+          printBackground: true,
+          landscape: Boolean(landscape),
+          pageSize: 'Letter',
+        });
+        await fs.promises.writeFile(targetPath, pdfBuffer);
+        shell.showItemInFolder(targetPath);
+        return { saved: true, filePath: targetPath };
+      } catch (err) {
+        return { saved: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  );
 }
 
 pendingLaunchAction = parseJumpListArgs(process.argv);
@@ -1007,6 +1349,25 @@ if (!gotSingleInstanceLock) {
     setupIpc();
     setupTray();
     createWindow();
+
+    // Auto-start Windows PC/SC Smart Card (Contact USB CAC + Contactless NFC) listener
+    // and local Phone-to-EXE companion listener on launch!
+    if (process.platform === 'win32' && nfcBridge) {
+      nfcBridge.start('').catch(() => {});
+    }
+    if (phoneBridge) {
+      phoneBridge.start().catch(() => {});
+    }
+  });
+
+  app.on('child-process-gone', (_event, details) => {
+    if (details.type === 'GPU' && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.webContents.reload();
+      } catch {
+        // ignore
+      }
+    }
   });
 
   app.on('before-quit', async () => {
@@ -1016,6 +1377,9 @@ if (!gotSingleInstanceLock) {
     }
     if (nfcBridge) {
       await nfcBridge.stop();
+    }
+    if (phoneBridge) {
+      await phoneBridge.stop();
     }
     if (tray) {
       tray.destroy();
@@ -1029,6 +1393,9 @@ if (!gotSingleInstanceLock) {
     }
     if (nfcBridge) {
       await nfcBridge.stop();
+    }
+    if (phoneBridge) {
+      await phoneBridge.stop();
     }
     if (process.platform !== 'darwin') {
       app.quit();

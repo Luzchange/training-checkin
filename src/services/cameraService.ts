@@ -591,6 +591,15 @@ export function createFrameBarcodeDecoder() {
   const zxingReader = new MultiFormatReader();
   zxingReader.setHints(hints);
 
+  // PDF417-only reader: ID cards (CAC front, State ID back) are always PDF417, and restricting
+  // ZXing to one symbology is markedly faster and more reliable on dense barcodes.
+  const pdf417Hints = new Map<DecodeHintType, unknown>();
+  pdf417Hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.PDF_417]);
+  pdf417Hints.set(DecodeHintType.TRY_HARDER, true);
+  const pdf417Reader = new MultiFormatReader();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  pdf417Reader.setHints(pdf417Hints as Map<DecodeHintType, any>);
+
   let fullCanvas: HTMLCanvasElement | null = null;
   let roiCanvas: HTMLCanvasElement | null = null;
   let nativeDetector: NativeBarcodeDetectorInstance | null | undefined = undefined;
@@ -635,6 +644,16 @@ export function createFrameBarcodeDecoder() {
     if (canvas.width < 16 || canvas.height < 16) return null;
     const source = new HTMLCanvasElementLuminanceSource(canvas);
 
+    // 0. PDF417-only fast pass (both binarizers)
+    for (const Binarizer of [HybridBinarizer, GlobalHistogramBinarizer]) {
+      try {
+        const res = pdf417Reader.decodeWithState(new BinaryBitmap(new Binarizer(source)));
+        if (res?.getText()) return res.getText();
+      } catch {
+        // Continue
+      }
+    }
+
     // 1. Standard HybridBinarizer (best for uneven indoor lighting across glossy ID cards)
     try {
       const res = zxingReader.decodeWithState(new BinaryBitmap(new HybridBinarizer(source)));
@@ -662,6 +681,20 @@ export function createFrameBarcodeDecoder() {
       if (res?.getText()) return res.getText();
     } catch {
       // Continue
+    }
+
+    // Card held in portrait: try 90° and 270° rotations with the PDF417-only reader
+    if (source.isRotateSupported()) {
+      const ccw90 = source.rotateCounterClockwise();
+      const cw90 = ccw90.rotateCounterClockwise().rotateCounterClockwise();
+      for (const rotated of [ccw90, cw90]) {
+        try {
+          const res = pdf417Reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(rotated)));
+          if (res?.getText()) return res.getText();
+        } catch {
+          // Continue
+        }
+      }
     }
 
     if (source.isRotateSupported()) {

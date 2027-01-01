@@ -14,7 +14,7 @@
  *   - Offset 61..64 (len 4): Date of Birth [Base-32 days since 1000-01-01 - Discarded]
  *   - Offset 65..66 (len 2): Personnel Category Code [Discarded]
  *   - Offset 67..74 (len 8): Card Instance / Expiration / Subcategory [Discarded]
- *   - Offset 75 (len 1): Branch of Service / Agency Code [Retained for Unit]
+ *   - Offset 75 (len 1): Branch of Service / Agency Code [Discarded - Name-Only Mode]
  *   - Offset 76..87 (len 12): Rank / Pay Grade / Card Security data [Discarded]
  *   - Offset 88 (len 1): Cardholder Middle Initial (Version N only) [Retained]
  *
@@ -193,50 +193,160 @@ export function parseAamvaIdBarcode(rawPayload: string): BarcodeParseResult | nu
 }
 
 /**
- * Branch/Service Code mapping according to DMDC DoD ID Bar Code SDK Formats
- */
-const BRANCH_CODE_MAP: Record<string, string> = {
-  A: 'US Army',
-  C: 'US Coast Guard',
-  D: 'DoD Civilian / Agency',
-  F: 'US Air Force',
-  M: 'US Marine Corps',
-  N: 'US Navy',
-};
-
-/**
  * Normalizes documented hardware scanner framing wrappers without shifting fixed-width offsets:
- * - Strips leading/trailing transmission framing control chars (STX \x02, ETX \x03, EOT \x04, CR, LF, Tab).
- * - Strips leading spaces (DoD CAC index 0 is always version '1' or 'N', never a space).
- * - Strips ISO/IEC 15424 AIM Symbology Identifier prefixes (e.g. ]L0-]L5 for PDF417, ]A0-]A7 for Code 39).
+ * - Strips UTF-8 BOM (\uFEFF) and leading/trailing transmission framing control chars
+ *   (NUL \x00, STX \x02, ETX \x03, EOT \x04, FS \x1C, GS \x1D, RS \x1E, CR, LF, Tab).
+ * - Strips leading spaces (DoD CAC index 0 is always version '1'/'N' or 'IDUS', never a space).
+ * - Strips ISO/IEC 15424 AIM Symbology Identifier prefixes (e.g. ]L0-]L9 for PDF417, ]A0-]A7 for Code 39, ]C0-]C4, ]Q0-]Q6, ]d0-]d6).
  * - Strips matching outer double-quotes (if emitted by a CLI scanner wrapper) or Code 39 '*' delimiters.
- * - Preserves internal fixed-width space padding.
+ * - Preserves internal fixed-width space padding up to 89 chars.
  */
 export function normalizeScannerWrapper(rawPayload: string): string {
   let normalized = rawPayload
-    .replace(/^[\x02\r\n\t ]+/, '')
-    .replace(/[\x03\x04\r\n\t]+$/, '');
+    .replace(/^\uFEFF/, '')
+    .replace(/^[\x00\x02\x1c\x1d\x1e\r\n\t ]+/, '')
+    .replace(/[\x00\x03\x04\x1c\x1d\x1e\r\n\t]+$/, '');
 
   // Strip surrounding quotes if an external scanner CLI wraps its output
   if (normalized.length >= 2 && normalized.startsWith('"') && normalized.endsWith('"')) {
     normalized = normalized.slice(1, -1);
   }
 
-  // Strip ISO/IEC 15424 AIM Symbology Identifiers (]L0-]L5 = PDF417, ]A0-]A7 = Code 39)
+  // Strip ISO/IEC 15424 AIM Symbology Identifiers (case-insensitive for Caps-Lock HID scanners)
   // Must occur BEFORE version detection so e.g. ']L1N...' does not misread '1' as CAC v1.
-  normalized = normalized.replace(/^\](?:L[0-5]|A[0-7])/, '');
+  normalized = normalized.replace(/^\](?:[Ll][0-9]|[Aa][0-7]|[Cc][0-4]|[Qq][0-6]|[Dd][0-6])/, '');
 
   // Strip optional Code 39 start/stop asterisks
   if (normalized.startsWith('*') && normalized.endsWith('*') && normalized.length > 2) {
     normalized = normalized.substring(1, normalized.length - 1);
   }
 
-  // If extra trailing spaces extend beyond 89 chars, trim trailing spaces only
+  // If extra trailing spaces extend beyond 89 chars, trim only the excess beyond 89 chars
+  // so an 89-char Version N CAC with a blank (' ') middle initial or space-padded tail is NOT truncated!
   if (normalized.length > 89 && / +$/.test(normalized)) {
-    normalized = normalized.replace(/ +$/, '');
+    const withoutTrailing = normalized.replace(/ +$/, '');
+    if (withoutTrailing.length <= 89 && /^[1Nn][A-Za-z0-9]{14}/.test(withoutTrailing)) {
+      normalized = normalized.slice(0, 89);
+    } else {
+      normalized = withoutTrailing;
+    }
   }
 
   return normalized;
+}
+
+/**
+ * Validates whether a 65..89 character string matches the strict DoD ID Bar Code SDK v7.5.0
+ * fixed-width CAC front PDF417 structure (even if a scanner stripped trailing spaces from
+ * a blank middle initial or space-padded civilian/contractor rank fields, or inverted case via Caps Lock).
+ */
+function normalizeCacFixedWidthCandidate(normalized: string): string | null {
+  if (normalized.length === 88 || normalized.length === 89) {
+    const v = normalized.charAt(0).toUpperCase();
+    if (v === '1' || v === 'N') {
+      return normalized;
+    }
+  }
+
+  // Handle right-trimmed CAC v1/vN payloads (length 65..87) when scanners/clipboards strip trailing spaces
+  // (e.g., cardholder has no middle initial at index 88, or civilian/contractor has blank rank at 76..87).
+  const rightTrimmed = normalized.replace(/ +$/, '');
+  if (rightTrimmed.length >= 65 && rightTrimmed.length <= 89) {
+    const v = rightTrimmed.charAt(0).toUpperCase();
+    if (v === '1' || v === 'N') {
+      // Strict structural guard against false positives:
+      // - Indices 1..14 (14 chars): Base-32 alphanumeric PDI (6) + PDT (1) + Base-32 EDIPI (7)
+      // - Indices 15..60 (46 chars): First Name (20) + Last Name (26), printable letters/spaces/punctuation, at least one letter in each
+      // - Indices 61..64 (4 chars): Base-32 encoded DOB (alphanumeric)
+      const header14 = rightTrimmed.substring(1, 15);
+      const firstField = rightTrimmed.substring(15, 35);
+      const lastField = rightTrimmed.substring(35, 61);
+      const dobField = rightTrimmed.substring(61, 65);
+
+      const validHeader = /^[A-Za-z0-9]{14}$/.test(header14);
+      const validNames =
+        /^[A-Za-z0-9 '\-.,]+$/.test(firstField) &&
+        /^[A-Za-z0-9 '\-.,]+$/.test(lastField) &&
+        /[A-Za-z]{2,}/.test(firstField) &&
+        /[A-Za-z]{2,}/.test(lastField);
+      const validDob = /^[A-Za-z0-9 ]{4}$/.test(dobField);
+
+      if (validHeader && validNames && validDob) {
+        const targetLen = v === 'N' ? 89 : 88;
+        return rightTrimmed.padEnd(targetLen, ' ');
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Parses DoD Uniformed Services / Sponsor & Dependent PDF417 barcodes prefixed with "IDUS".
+ * Layout:
+ * - Offset 0..3 (len 4): "IDUS" literal header
+ * - Offset 4 (len 1): Barcode version (e.g., '1'..'9', 'M')
+ * - Offset 5..8 (len 4): PDF417 Size (2) + Checksum (1) + RSize (1)
+ * - Offset 9 (len 1): Sponsor Flag ('1' = Sponsor, '0' = Dependent)
+ * - Offset 10..36 (len 27): Cardholder Name ("LAST, FIRST M" or "LAST<FIRST<M") [Retained]
+ * - Offset 37+ : PDI / EDIPI / Sequence / Dates [Strictly Discarded]
+ */
+export function parseDodIdusBarcode(normalizedPayload: string): BarcodeParseResult | null {
+  if (!normalizedPayload || normalizedPayload.length < 37) {
+    return null;
+  }
+
+  if (normalizedPayload.substring(0, 4).toUpperCase() !== 'IDUS') {
+    return null;
+  }
+
+  const versionChar = normalizedPayload.charAt(4).toUpperCase();
+  const sponsorFlag = normalizedPayload.charAt(9);
+  if (!/^[A-Z0-9]$/.test(versionChar) || (sponsorFlag !== '0' && sponsorFlag !== '1')) {
+    return null;
+  }
+
+  const rawNameBlock = cleanString(normalizedPayload.substring(10, 37));
+  if (!rawNameBlock || !/[A-Za-z]{2,}/.test(rawNameBlock)) {
+    return null;
+  }
+
+  let last = '';
+  let first = '';
+  let mi = '';
+
+  if (rawNameBlock.includes(',')) {
+    const [lastPart, restPart = ''] = rawNameBlock.split(',', 2);
+    last = lastPart.trim();
+    const givenTokens = restPart.trim().split(/\s+/).filter(Boolean);
+    first = givenTokens[0] || '';
+    mi = givenTokens[1] ? givenTokens[1].charAt(0) : '';
+  } else if (rawNameBlock.includes('<')) {
+    const parts = rawNameBlock.split('<').map((p) => p.trim()).filter(Boolean);
+    last = parts[0] || '';
+    first = parts[1] || '';
+    mi = parts[2] ? parts[2].charAt(0) : '';
+  } else {
+    const tokens = rawNameBlock.split(/\s+/).filter(Boolean);
+    if (tokens.length >= 2) {
+      last = tokens[0];
+      first = tokens[1];
+      mi = tokens[2] ? tokens[2].charAt(0) : '';
+    }
+  }
+
+  const displayName = formatDisplayName(first, last, mi);
+  if (!displayName || !last || !first) {
+    return null;
+  }
+
+  return {
+    status: 'success',
+    displayName,
+    rawSymbology: `PDF417 (DoD IDUS Spec v${versionChar})`,
+    uncertaintyWarning:
+      'Parsed using DoD Uniformed Services (IDUS) PDF417 format. Verify attendee name accuracy.',
+  };
 }
 
 /**
@@ -262,15 +372,12 @@ export function parseRealCacBarcode(rawPayload: string): BarcodeParseResult {
   const trimmed = normalized.trim();
 
   // 1. Check for standard 88/89-character fixed-width CAC PDF417 format
-  const target88 =
-    normalized.length === 88 || normalized.length === 89
-      ? normalized
-      : trimmed.length === 88 || trimmed.length === 89
-        ? trimmed
-        : null;
+  // (including right-trimmed payloads when scanners strip trailing spaces from blank MI/rank,
+  //  and Caps-Lock inverted HID keyboard-wedge output where 'N' arrives as 'n')
+  const target88 = normalizeCacFixedWidthCandidate(normalized);
 
   if (target88 && (target88.length === 88 || target88.length === 89)) {
-    const versionChar = target88.charAt(0);
+    const versionChar = target88.charAt(0).toUpperCase();
     if (versionChar === '1' || versionChar === 'N') {
       try {
         // Authoritative DoD ID Bar Code SDK Formats v7.5.0 offsets:
@@ -293,23 +400,16 @@ export function parseRealCacBarcode(rawPayload: string): BarcodeParseResult {
 
         const displayName = formatDisplayName(firstNameRaw, lastNameRaw, middleInitial);
 
-        // Branch code at index 75 (Offset 76 in 1-based indexing)
-        let detectedUnit: string | undefined = undefined;
-        if (target88.length >= 76) {
-          const branchChar = target88.charAt(75).toUpperCase();
-          if (BRANCH_CODE_MAP[branchChar]) {
-            detectedUnit = BRANCH_CODE_MAP[branchChar];
-          }
-        }
-
+        // STRICT NAME-ONLY RETENTION:
+        // Only cardholder displayName ("LAST, FIRST" or "LAST, FIRST M") is retained.
+        // Branch, Rank, PDI, PDT, EDIPI, DOB, and Card Serial are immediately discarded.
         if (displayName.length > 0) {
           return {
             status: 'success',
             displayName,
-            unit: detectedUnit,
-            rawSymbology: `PDF417 (DoD CAC Front Spec v${versionChar})`,
+            rawSymbology: `PDF417 (DoD CAC Front Spec v${versionChar} • Name Only)`,
             uncertaintyWarning:
-              'Parsed using DoD ID Bar Code fixed-width format. Verify attendee name accuracy.',
+              'Name-only CAC scan (all ID numbers, branch, rank, and dates discarded). Verify attendee name.',
           };
         }
       } catch {
@@ -321,6 +421,28 @@ export function parseRealCacBarcode(rawPayload: string): BarcodeParseResult {
     }
   }
 
+  // 1b. Check for DoD Uniformed Services / Sponsor & Dependent "IDUS" PDF417 format
+  const idusResult = parseDodIdusBarcode(normalized);
+  if (idusResult) {
+    return idusResult;
+  }
+
+  // 1c. Check for Name-Only Air-Gapped Phone Relay QR ("CHECKIN:LAST:FIRST[:MI]")
+  if (trimmed.toUpperCase().startsWith('CHECKIN:')) {
+    const parts = trimmed.split(':');
+    const last = parts[1] || '';
+    const first = parts[2] || '';
+    const mi = parts[3] || '';
+    const relayName = formatDisplayName(first, last, mi);
+    if (relayName) {
+      return {
+        status: 'success',
+        displayName: relayName,
+        rawSymbology: 'QR Relay (Phone Name-Only)',
+      };
+    }
+  }
+
   // 2. Check for AAMVA / State ID format (Standard PDF417 for Driver's Licenses / State IDs)
   const aamvaResult = parseAamvaIdBarcode(rawPayload);
   if (aamvaResult) {
@@ -329,12 +451,13 @@ export function parseRealCacBarcode(rawPayload: string): BarcodeParseResult {
 
   // 3. Check for Back Linear Code 39 Barcode (Typically 18 characters, e.g. "1..." or "N...")
   // The back linear barcode ONLY encodes the base-32 EDIPI (DoD ID), never cardholder names.
-  if (trimmed.length === 18 && (trimmed.startsWith('1') || trimmed.startsWith('N'))) {
+  const trimmedUpper = trimmed.toUpperCase();
+  if (trimmed.length === 18 && (trimmedUpper.startsWith('1') || trimmedUpper.startsWith('N'))) {
     return {
       status: 'unsupported',
       rawSymbology: 'Code 39 (Back of CAC)',
       errorMessage:
-        'Back linear barcode (Code 39) detected! The back barcode only encodes DoD ID/EDIPI without names. Please scan the PDF417 2D barcode on the FRONT of the CAC, or tap Manual Entry below.',
+        'Back linear barcode (Code 39) detected! The back barcode only encodes DoD ID/EDIPI without names. Please scan the PDF417 2D barcode on the FRONT of the CAC, insert/tap your CAC in a Smart Card reader, or tap Manual Entry below.',
     };
   }
 
@@ -362,20 +485,18 @@ export function parseSyntheticBarcode(payload: string): BarcodeParseResult {
 
   const trimmed = payload.trim();
 
-  // 1. Check for SYNTHETIC:CAC: prefix
+  // 1. Check for SYNTHETIC:CAC: prefix (Name-only extraction)
   if (trimmed.startsWith('SYNTHETIC:CAC:')) {
-    // Format: SYNTHETIC:CAC:LAST:FIRST:MI:UNIT
+    // Format: SYNTHETIC:CAC:LAST:FIRST:MI[:IGNORED]
     const parts = trimmed.split(':');
     const last = parts[2] || '';
     const first = parts[3] || '';
     const mi = parts[4] || '';
-    const unit = parts[5] || '';
 
     const displayName = formatDisplayName(first, last, mi);
     return {
       status: 'success',
       displayName: displayName || 'SYNTHETIC ATTENDEE',
-      unit: unit || 'Demo Organization',
       isSynthetic: true,
       rawSymbology: 'SYNTHETIC_DEMO_CODE',
     };
@@ -414,10 +535,14 @@ export function parseBarcodePayload(rawPayload: string): BarcodeParseResult {
     };
   }
 
-  // If payload matches synthetic demo prefix (even when wrapped with CR/LF from a scanner)
+  // If payload matches synthetic demo prefix (even when wrapped with CR/LF or Caps-Lock inverted)
   const trimmedStart = rawPayload.trimStart();
-  if (trimmedStart.startsWith('SYNTHETIC:') || trimmedStart.startsWith('SYNTHETIC_FIXED_89:')) {
-    return parseSyntheticBarcode(trimmedStart);
+  const upperStart = trimmedStart.toUpperCase();
+  if (upperStart.startsWith('SYNTHETIC:') || upperStart.startsWith('SYNTHETIC_FIXED_89:')) {
+    const normalizedSynthetic = upperStart.startsWith('SYNTHETIC_FIXED_89:')
+      ? `SYNTHETIC_FIXED_89:${trimmedStart.slice('SYNTHETIC_FIXED_89:'.length)}`
+      : `SYNTHETIC:CAC:${trimmedStart.slice('SYNTHETIC:CAC:'.length)}`;
+    return parseSyntheticBarcode(normalizedSynthetic);
   }
 
   // Otherwise, attempt verified real CAC parser

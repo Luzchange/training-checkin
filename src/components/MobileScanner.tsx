@@ -34,6 +34,8 @@ interface MobileScannerProps {
   feedbackOptions: ScanFeedbackOptions;
   onToggleFeedback: (type: 'sound' | 'vibration') => void;
   isPaused?: boolean;
+  onInterceptRawDecode?: (rawText: string) => boolean;
+  autoStartOnMount?: boolean;
 }
 
 export const MobileScanner: React.FC<MobileScannerProps> = ({
@@ -42,6 +44,8 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
   feedbackOptions,
   onToggleFeedback,
   isPaused = false,
+  onInterceptRawDecode,
+  autoStartOnMount = false,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -191,11 +195,15 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
       lastScanTimeRef.current = now;
       setSnapNotice(null);
 
+      if (onInterceptRawDecode && onInterceptRawDecode(rawText)) {
+        return true;
+      }
+
       const parseResult = parseBarcodePayload(rawText);
       onScanResult(parseResult, { fastAutoConfirm: fastAutoRef.current });
       return true;
     },
-    [onScanResult]
+    [onInterceptRawDecode, onScanResult]
   );
 
   const startDecodeLoop = useCallback(() => {
@@ -333,6 +341,14 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
     },
     [preferredFacing, startDecodeLoop, stopCamera]
   );
+
+  // Optional auto-start when entering Phone -> PC pairing QR mode
+  useEffect(() => {
+    if (autoStartOnMount && !isScanning && !isStarting) {
+      void startCamera({ facing: 'environment' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStartOnMount]);
 
   const selectFacingMode = (facing: CameraFacingPreference) => {
     setPreferredFacing(facing);

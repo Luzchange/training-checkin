@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Zap,
-  ShieldCheck,
 } from 'lucide-react';
 import {
   NfcCardEvent,
@@ -46,10 +45,10 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
     readers: [],
     selectedReader: '',
     message: isDesktop
-      ? 'Ready to connect to Panasonic Toughpad FZ-M1 NFC / Windows PC/SC reader.'
+      ? 'Ready to connect to Windows Smart Card / NFC reader (PC/SC).'
       : hasWebNfc
         ? 'Web NFC supported on this browser.'
-        : 'Windows PC/SC NFC requires running the portable Check-in Windows app.',
+        : 'Windows Smart Card / NFC requires running the Check-in Windows desktop app.',
   });
   const [selectedReader, setSelectedReader] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
@@ -141,8 +140,8 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
         readers,
         message:
           readers.length > 0
-            ? `Detected ${readers.length} Windows PC/SC reader(s).`
-            : 'No PC/SC NFC or Smart Card readers detected. Verify Panasonic FZ-M1 NFC is enabled in BIOS/Device Manager.',
+            ? `Detected ${readers.length} Windows Smart Card / NFC reader(s).`
+            : 'No Smart Card or NFC readers detected. Plug in a USB CAC reader or verify Windows Smart Card service is enabled.',
       }));
     } finally {
       setBusy(false);
@@ -230,7 +229,7 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
   };
 
   const isListening = nfcStatus.state === 'listening' || webNfcActive;
-  const fzM1Detected = nfcStatus.readers.some((r) => r.isPanasonicFzM1Match);
+  const readerDetected = nfcStatus.readers.length > 0;
 
   return (
     <div className="nfc-scanner space-y-4">
@@ -244,16 +243,16 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <h2 className="text-sm font-bold text-foreground">
-                  Panasonic FZ-M1 NFC / PC/SC
+                  Smart Card / NFC Reader
                 </h2>
-                {fzM1Detected && (
+                {readerDetected && (
                   <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                    FZ-M1 / Contactless Ready
+                    Reader Ready
                   </span>
                 )}
               </div>
               <p className="text-xs text-muted-foreground">
-                ISO 14443 contactless smart card (PIV/CAC) &amp; NFC NDEF badges
+                Universal Windows USB CAC Smart Card &amp; Contactless NFC (Name Only)
               </p>
             </div>
           </div>
@@ -290,11 +289,11 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
           <div className="space-y-1 max-w-sm">
             <p className="text-sm font-bold text-foreground">
               {isListening
-                ? 'Ready — Tap Card on FZ-M1 NFC Sensor'
-                : 'Tap Start NFC to Listen for Cards'}
+                ? 'Ready — Insert CAC or Tap Smart Card'
+                : 'Start Reader to Listen for CAC / Smart Cards'}
             </p>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              Reads PIN-free PIV/CAC contactless certificates (<code>5FC101</code>/<code>5FC105</code>) and ISO 14443 Type 4 NDEF tags via Windows <code>winscard.dll</code>. EDIPI numbers are stripped immediately.
+              Reads PIN-free CAC / PIV public cardholder name via Windows Smart Card (<code>winscard.dll</code>). All ID numbers, branch, and rank are discarded immediately.
             </p>
           </div>
 
@@ -307,7 +306,7 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
                 className="btn btn-destructive text-xs px-4 py-2.5 font-semibold flex items-center gap-1.5"
               >
                 <Square className="w-4 h-4" />
-                <span>Stop NFC Listener</span>
+                <span>Stop Reader Listener</span>
               </button>
             ) : (
               <button
@@ -317,7 +316,7 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
                 className="btn btn-primary text-xs px-4 py-2.5 font-semibold flex items-center gap-1.5"
               >
                 <Play className="w-4 h-4" />
-                <span>Start FZ-M1 NFC Listener</span>
+                <span>Start Smart Card / NFC Listener</span>
               </button>
             )}
 
@@ -340,7 +339,7 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
         {isDesktop && (
           <div className="space-y-1.5">
             <label htmlFor="nfc-reader-select" className="text-xs font-semibold text-foreground block">
-              Windows PC/SC NFC / Smart Card Reader
+              Windows Smart Card / NFC Reader
             </label>
             <select
               id="nfc-reader-select"
@@ -349,15 +348,11 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
               disabled={isListening}
               className="input w-full text-xs"
             >
-              <option value="">All Detected Readers (Auto — Panasonic FZ-M1 Priority)</option>
+              <option value="">All Detected Windows Readers (Auto)</option>
               {nfcStatus.readers.map((reader) => (
                 <option key={reader.name} value={reader.name}>
                   {reader.name}
-                  {reader.isPanasonicFzM1Match
-                    ? ' [FZ-M1 / Contactless NFC]'
-                    : reader.isContactless
-                      ? ' [Contactless]'
-                      : ' [Contact Smart Card]'}
+                  {reader.isContactless ? ' [Contactless / NFC]' : ' [USB / Built-in Smart Card]'}
                 </option>
               ))}
             </select>
@@ -405,14 +400,6 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
             <span className="truncate">{lastTapNotice}</span>
           </div>
         )}
-
-        {/* FZ-M1 Field Compatibility Note */}
-        <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 text-[11px] text-muted-foreground flex items-start gap-2 leading-relaxed">
-          <ShieldCheck className="w-4 h-4 text-primary flex-shrink-0 mt-0.5" />
-          <div>
-            <strong className="text-foreground">Panasonic FZ-M1 Notes:</strong> Ensure the Panasonic Smart Card / NFC driver is installed and Windows <em>Smart Card</em> service is enabled. Older contact-only CACs that do not expose a contactless PIV applet can be checked in via the <strong>USB / .exe</strong> barcode tab or <strong>Camera</strong> tab.
-          </div>
-        </div>
 
         {/* Footer Controls */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">

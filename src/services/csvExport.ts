@@ -11,6 +11,7 @@
  */
 
 import { Attendee, TrainingSession } from '../types';
+import { formatCreditHours, formatDurationMinutes } from './attendanceMetrics';
 
 /**
  * Defends against formula injection in spreadsheets (CSV injection).
@@ -73,6 +74,14 @@ export function buildAttendanceCsv(session: TrainingSession, attendees: Attendee
     headers.push('Unit / Organization');
   }
 
+  headers.push(
+    'Check-out Timestamp (ISO)',
+    'Duration',
+    'Credit Hours',
+    'Attendance Status',
+    'Gate / Entrance'
+  );
+
   const rows: string[] = [];
   rows.push(headers.map(sanitizeCsvField).join(','));
 
@@ -91,6 +100,18 @@ export function buildAttendanceCsv(session: TrainingSession, attendees: Attendee
     if (session.exportFields.includeUnit) {
       row.push(a.unit || '');
     }
+
+    row.push(
+      a.checkOutTimestamp || '',
+      a.durationMinutes !== undefined ? formatDurationMinutes(a.durationMinutes) : '',
+      a.durationMinutes !== undefined ? formatCreditHours(a.durationMinutes) : '',
+      a.attendanceStatus === 'late'
+        ? 'Late'
+        : a.attendanceStatus === 'on_time'
+          ? 'On-Time'
+          : '',
+      a.gateLabel || ''
+    );
 
     rows.push(row.map(sanitizeCsvField).join(','));
   }
