@@ -602,6 +602,8 @@ export function createFrameBarcodeDecoder() {
 
   let fullCanvas: HTMLCanvasElement | null = null;
   let roiCanvas: HTMLCanvasElement | null = null;
+  let zoomCanvas: HTMLCanvasElement | null = null;
+  let liveTickCount = 0;
   let nativeDetector: NativeBarcodeDetectorInstance | null | undefined = undefined;
 
   const getNativeDetector = async (): Promise<NativeBarcodeDetectorInstance | null> => {
@@ -644,7 +646,7 @@ export function createFrameBarcodeDecoder() {
     if (canvas.width < 16 || canvas.height < 16) return null;
     const source = new HTMLCanvasElementLuminanceSource(canvas);
 
-    // 0. PDF417-only fast pass (both binarizers)
+    // 0. PDF417-only fast pass (0° horizontal — both binarizers)
     for (const Binarizer of [HybridBinarizer, GlobalHistogramBinarizer]) {
       try {
         const res = pdf417Reader.decodeWithState(new BinaryBitmap(new Binarizer(source)));
@@ -654,7 +656,30 @@ export function createFrameBarcodeDecoder() {
       }
     }
 
-    // 1. Standard HybridBinarizer (best for uneven indoor lighting across glossy ID cards)
+    // 0b. ALWAYS check 90° & 270° rotated PDF417 even in LIVE scanning!
+    // Physical DoD CAC cards are portrait-oriented: their front PDF417 strip runs VERTICALLY
+    // when held upright, which ZXing's horizontal-only PDF417Reader misses without 90° rotation.
+    if (source.isRotateSupported()) {
+      const ccw90 = source.rotateCounterClockwise();
+      for (const Binarizer of [HybridBinarizer, GlobalHistogramBinarizer]) {
+        try {
+          const res = pdf417Reader.decodeWithState(new BinaryBitmap(new Binarizer(ccw90)));
+          if (res?.getText()) return res.getText();
+        } catch {
+          // Continue
+        }
+      }
+
+      const cw90 = ccw90.rotateCounterClockwise().rotateCounterClockwise();
+      try {
+        const res = pdf417Reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(cw90)));
+        if (res?.getText()) return res.getText();
+      } catch {
+        // Continue
+      }
+    }
+
+    // 1. Standard HybridBinarizer (multi-format QR / Code 39 / PDF417)
     try {
       const res = zxingReader.decodeWithState(new BinaryBitmap(new HybridBinarizer(source)));
       if (res?.getText()) return res.getText();
@@ -662,7 +687,7 @@ export function createFrameBarcodeDecoder() {
       // Continue to next binarizer
     }
 
-    // 2. GlobalHistogramBinarizer (often succeeds on dense PDF417 bars where local blocks clip)
+    // 2. GlobalHistogramBinarizer
     try {
       const res = zxingReader.decodeWithState(
         new BinaryBitmap(new GlobalHistogramBinarizer(source))
@@ -674,27 +699,13 @@ export function createFrameBarcodeDecoder() {
 
     if (!intensive) return null;
 
-    // 3. Intensive mode (Snap & Scan): try inverted & 180-degree rotated luminance
+    // 3. Intensive mode: inverted & 180-degree rotated luminance
     try {
       const inverted = source.invert();
       const res = zxingReader.decodeWithState(new BinaryBitmap(new HybridBinarizer(inverted)));
       if (res?.getText()) return res.getText();
     } catch {
       // Continue
-    }
-
-    // Card held in portrait: try 90° and 270° rotations with the PDF417-only reader
-    if (source.isRotateSupported()) {
-      const ccw90 = source.rotateCounterClockwise();
-      const cw90 = ccw90.rotateCounterClockwise().rotateCounterClockwise();
-      for (const rotated of [ccw90, cw90]) {
-        try {
-          const res = pdf417Reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(rotated)));
-          if (res?.getText()) return res.getText();
-        } catch {
-          // Continue
-        }
-      }
     }
 
     if (source.isRotateSupported()) {
@@ -749,10 +760,13 @@ export function createFrameBarcodeDecoder() {
     if (!vw || !vh || video.readyState < 2) return null;
 
     const intensive = Boolean(options?.intensive);
+    liveTickCount = (liveTickCount + 1) % 1000;
+    const runEnhancedPass = intensive || liveTickCount % 2 === 0;
 
     if (typeof document === 'undefined') return null;
     if (!fullCanvas) fullCanvas = document.createElement('canvas');
     if (!roiCanvas) roiCanvas = document.createElement('canvas');
+    if (!zoomCanvas) zoomCanvas = document.createElement('canvas');
 
     try {
       fullCanvas.width = vw;
@@ -761,23 +775,9 @@ export function createFrameBarcodeDecoder() {
       if (!fullCtx) return null;
       fullCtx.drawImage(video, 0, 0, vw, vh);
 
-      // Pass 1: Hardware-accelerated native BarcodeDetector (if supported by platform)
-      const detector = await getNativeDetector();
-      if (detector) {
-        try {
-          const hits = await detector.detect(fullCanvas);
-          const match = hits?.find((h) => typeof h.rawValue === 'string' && h.rawValue.length > 0);
-          if (match?.rawValue) {
-            return match.rawValue;
-          }
-        } catch {
-          // Fall through to ZXing passes
-        }
-      }
-
-      // Pass 2: Center ID Reticle ROI (86% width x 58% height) at native 1:1 sensor pixels
+      // Prepare Center ID Reticle ROI (86% width x 76% height — tall enough for BOTH landscape & portrait CACs!)
       const roiW = Math.floor(vw * 0.86);
-      const roiH = Math.floor(vh * 0.58);
+      const roiH = Math.floor(vh * 0.76);
       const roiX = Math.floor((vw - roiW) / 2);
       const roiY = Math.floor((vh - roiH) / 2);
 
@@ -786,14 +786,86 @@ export function createFrameBarcodeDecoder() {
       const roiCtx = roiCanvas.getContext('2d', { willReadFrequently: true });
       if (roiCtx) {
         roiCtx.drawImage(fullCanvas, roiX, roiY, roiW, roiH, 0, 0, roiW, roiH);
+      }
+
+      // Pass 1: Hardware-accelerated native BarcodeDetector (full frame + 2x upscaled center ROI!)
+      // Small dense front CAC PDF417 strips (~9mm x 38mm) often require a 2x zoomed crop for ML Kit to lock on.
+      const detector = await getNativeDetector();
+      if (detector) {
+        try {
+          const hits = await detector.detect(fullCanvas);
+          // Prefer longer PDF417 / QR pairing strings over accidental 1D edge noise if multiple hits appear
+          const sorted = [...(hits || [])]
+            .filter((h) => typeof h.rawValue === 'string' && h.rawValue.length > 0)
+            .sort((a, b) => (b.rawValue?.length || 0) - (a.rawValue?.length || 0));
+          if (sorted[0]?.rawValue) {
+            return sorted[0].rawValue;
+          }
+        } catch {
+          // Fall through
+        }
+      }
+
+      // Prepare 1.85x upscaled center crop for dense front CAC PDF417 modules (capped at 1800px)
+      const zoomCenterW = Math.floor(vw * 0.68);
+      const zoomCenterH = Math.floor(vh * 0.68);
+      const zoomX = Math.floor((vw - zoomCenterW) / 2);
+      const zoomY = Math.floor((vh - zoomCenterH) / 2);
+      const scale = Math.min(2.0, 1800 / Math.max(1, Math.max(zoomCenterW, zoomCenterH)));
+      const upW = Math.max(32, Math.floor(zoomCenterW * scale));
+      const upH = Math.max(32, Math.floor(zoomCenterH * scale));
+
+      if (runEnhancedPass && upW >= 64 && upH >= 64) {
+        zoomCanvas.width = upW;
+        zoomCanvas.height = upH;
+        const zoomCtx = zoomCanvas.getContext('2d', { willReadFrequently: true });
+        if (zoomCtx) {
+          zoomCtx.imageSmoothingEnabled = true;
+          zoomCtx.drawImage(fullCanvas, zoomX, zoomY, zoomCenterW, zoomCenterH, 0, 0, upW, upH);
+
+          if (detector) {
+            try {
+              const zoomHits = await detector.detect(zoomCanvas);
+              const match = zoomHits?.find(
+                (h) => typeof h.rawValue === 'string' && h.rawValue.length > 0
+              );
+              if (match?.rawValue) return match.rawValue;
+            } catch {
+              // Continue to ZXing
+            }
+          }
+
+          applyHighContrastGrayscale(zoomCtx, upW, upH);
+          if (detector) {
+            try {
+              const contrastZoomHits = await detector.detect(zoomCanvas);
+              const match = contrastZoomHits?.find(
+                (h) => typeof h.rawValue === 'string' && h.rawValue.length > 0
+              );
+              if (match?.rawValue) return match.rawValue;
+            } catch {
+              // Continue
+            }
+          }
+        }
+      }
+
+      // Pass 2: Center ID Reticle ROI ZXing pass (0°, 90°, 270°)
+      if (roiCtx) {
         const roiHit = tryDecodeCanvasWithZxing(roiCanvas, intensive);
         if (roiHit) return roiHit;
 
-        if (intensive) {
+        if (runEnhancedPass) {
           applyHighContrastGrayscale(roiCtx, roiW, roiH);
-          const contrastHit = tryDecodeCanvasWithZxing(roiCanvas, true);
+          const contrastHit = tryDecodeCanvasWithZxing(roiCanvas, intensive);
           if (contrastHit) return contrastHit;
         }
+      }
+
+      // Pass 2b: Upscaled high-contrast ZXing pass for tiny front CAC PDF417 modules
+      if (runEnhancedPass && zoomCanvas.width >= 64) {
+        const zoomHit = tryDecodeCanvasWithZxing(zoomCanvas, intensive);
+        if (zoomHit) return zoomHit;
       }
 
       // Pass 3: Full frame ZXing pass (handles cards held outside the center box)
@@ -809,6 +881,7 @@ export function createFrameBarcodeDecoder() {
       return null;
     } finally {
       // Strictly purge transient camera frame pixels from memory
+      wipeCanvas(zoomCanvas);
       wipeCanvas(roiCanvas);
       wipeCanvas(fullCanvas);
     }

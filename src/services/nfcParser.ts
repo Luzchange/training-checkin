@@ -31,7 +31,7 @@ export interface NfcCardEvent {
   ndefText?: string;
   cardType?: string;
   errorMessage?: string;
-  receivedAt: string;
+  receivedAt?: string;
 }
 
 export interface NfcStatus {
@@ -48,14 +48,22 @@ export function isContactlessReaderName(readerName: string): boolean {
   if (!readerName) return false;
   const lower = readerName.toLowerCase();
   return (
+    lower.includes('android nfc') ||
+    lower.includes('web nfc') ||
     lower.includes('nxp') ||
     lower.includes('pn54') ||
     lower.includes('pn71') ||
-    (lower.includes('identiv') && (lower.includes('cl') || lower.includes('nfc') || lower.includes('contactless'))) ||
+    (lower.includes('identiv') && (lower.includes('cl') || lower.includes('nfc') || lower.includes('contactless') || lower.includes('3700') || lower.includes('4701'))) ||
     lower.includes('contactless') ||
     lower.includes('nfc') ||
     lower.includes('picc') ||
-    lower.includes('acr122')
+    lower.includes('rfid') ||
+    lower.includes('felica') ||
+    lower.includes('acr122') ||
+    lower.includes('acr125') ||
+    lower.includes('omnikey 502') ||
+    lower.includes('omnikey 512') ||
+    lower.includes('omnikey 542')
   );
 }
 
@@ -148,9 +156,10 @@ export function parsePivSubjectCn(rawSubjectOrCn: string): BarcodeParseResult {
         return {
           status: 'success',
           displayName,
+          sourceType: 'nfc',
           rawSymbology: 'PC/SC Smart Card (PIV/CAC X.509)',
           uncertaintyWarning:
-            'Read locally via Windows PC/SC CAC/Smart Card interface (EDIPI discarded). Verify attendee name.',
+            'Scanned with NFC / Smart Card interface (EDIPI discarded). Verify attendee name.',
         };
       }
     }
@@ -164,9 +173,10 @@ export function parsePivSubjectCn(rawSubjectOrCn: string): BarcodeParseResult {
       return {
         status: 'success',
         displayName,
+        sourceType: 'nfc',
         rawSymbology: 'PC/SC Smart Card (PIV X.509)',
         uncertaintyWarning:
-          'Read locally via Windows PC/SC CAC/Smart Card interface. Verify attendee name.',
+          'Scanned with NFC / Smart Card interface. Verify attendee name.',
       };
     }
   }
@@ -201,6 +211,7 @@ export function parseNfcNdefText(rawText: string): BarcodeParseResult {
   if (standardParse.status === 'success') {
     return {
       ...standardParse,
+      sourceType: standardParse.isSynthetic ? undefined : 'nfc',
       rawSymbology: standardParse.isSynthetic
         ? 'NFC NDEF (Synthetic Demo)'
         : 'NFC NDEF (Verified Badge Payload)',
@@ -218,6 +229,7 @@ export function parseNfcNdefText(rawText: string): BarcodeParseResult {
       return {
         status: 'success',
         displayName,
+        sourceType: 'nfc',
         rawSymbology: 'NFC NDEF (Check-in Badge • Name Only)',
       };
     }
@@ -231,6 +243,7 @@ export function parseNfcNdefText(rawText: string): BarcodeParseResult {
       return {
         status: 'success',
         displayName,
+        sourceType: 'nfc',
         rawSymbology: 'NFC NDEF Text Tag',
       };
     }
@@ -248,8 +261,20 @@ export function parseNfcNdefText(rawText: string): BarcodeParseResult {
  * Unified dispatcher for events emitted by the Windows PC/SC NFC reader bridge.
  */
 export function parseNfcCardEvent(event: NfcCardEvent): BarcodeParseResult {
+  const isNfcSource =
+    event.kind === 'ndef_text' ||
+    isContactlessReaderName(event.readerName) ||
+    Boolean(event.cardType && /nfc|contactless/i.test(event.cardType));
+
   if (event.kind === 'piv_cn' && event.subjectCn) {
-    return parsePivSubjectCn(event.subjectCn);
+    const parsed = parsePivSubjectCn(event.subjectCn);
+    if (parsed.status === 'success') {
+      return {
+        ...parsed,
+        sourceType: isNfcSource ? 'nfc' : 'barcode',
+      };
+    }
+    return parsed;
   }
   if (event.kind === 'ndef_text' && event.ndefText) {
     return parseNfcNdefText(event.ndefText);

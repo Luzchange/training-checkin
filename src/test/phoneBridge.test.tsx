@@ -43,6 +43,17 @@ describe('Phone-to-EXE Local LAN / Hotspot Companion Bridge (Name-Only)', () => 
       pin: '644039',
     });
 
+    // Multi-adapter PC QR codes expose all candidate LAN IPv4 addresses for parallel probing
+    expect(
+      parsePhonePairingQr(
+        'CHECKIN_PAIR|http://192.168.56.1:8787,http://192.168.1.152:8787|644039'
+      )
+    ).toEqual({
+      serverUrl: 'http://192.168.56.1:8787',
+      candidateUrls: ['http://192.168.56.1:8787', 'http://192.168.1.152:8787'],
+      pin: '644039',
+    });
+
     expect(parsePhonePairingQr('RANDOM_QR_CODE')).toBeNull();
     expect(normalizeServerUrl('192.168.1.42')).toBe('http://192.168.1.42:8787');
     expect(normalizeServerUrl('192.168.1.42:8788/')).toBe('http://192.168.1.42:8788');
@@ -108,17 +119,19 @@ describe('Phone-to-EXE Local LAN / Hotspot Companion Bridge (Name-Only)', () => 
     expect(edipiAttempt.status).toBe(422);
     expect(receivedScans).toHaveLength(0);
 
-    // 4. Accept valid Name-Only scan and deliver straight to .exe callback
+    // 4. Accept valid Name-Only scan and deliver straight to .exe callback (including viaNfc flag)
     const validScan = await fetch(`${baseUrl}/api/scan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: status.pin, displayName: 'GAKURIA, MARTIN G' }),
+      body: JSON.stringify({ pin: status.pin, displayName: 'GAKURIA, MARTIN G', viaNfc: true }),
     });
     expect(validScan.status).toBe(200);
     const scanJson = await validScan.json();
     expect(scanJson.ok).toBe(true);
     expect(scanJson.displayName).toBe('GAKURIA, MARTIN G');
+    expect(scanJson.viaNfc).toBe(true);
     expect(receivedScans).toHaveLength(1);
     expect(receivedScans[0].displayName).toBe('GAKURIA, MARTIN G');
+    expect((receivedScans[0] as unknown as { viaNfc?: boolean }).viaNfc).toBe(true);
   });
 });

@@ -243,36 +243,43 @@ export function normalizeScannerWrapper(rawPayload: string): string {
 function normalizeCacFixedWidthCandidate(normalized: string): string | null {
   if (normalized.length === 88 || normalized.length === 89) {
     const v = normalized.charAt(0).toUpperCase();
-    if (v === '1' || v === 'N') {
+    if (v === '1' || v === 'N' || v === '2' || v === '3' || v === 'M') {
       return normalized;
     }
   }
 
-  // Handle right-trimmed CAC v1/vN payloads (length 65..87) when scanners/clipboards strip trailing spaces
-  // (e.g., cardholder has no middle initial at index 88, or civilian/contractor has blank rank at 76..87).
+  // Handle right-trimmed or padded CAC v1/vN/v2 payloads (length 61..99):
+  // - Post-2011 SSN-redacted CACs often have spaces in PDI (indices 1..6, e.g. '      ').
+  // - Cardholders without a middle initial (or civilian/contractor cards with space-padded rank)
+  //   arrive at 61..87 chars when scanners strip trailing spaces.
   const rightTrimmed = normalized.replace(/ +$/, '');
-  if (rightTrimmed.length >= 65 && rightTrimmed.length <= 89) {
+  if (rightTrimmed.length >= 61 && rightTrimmed.length <= 99) {
     const v = rightTrimmed.charAt(0).toUpperCase();
-    if (v === '1' || v === 'N') {
-      // Strict structural guard against false positives:
-      // - Indices 1..14 (14 chars): Base-32 alphanumeric PDI (6) + PDT (1) + Base-32 EDIPI (7)
-      // - Indices 15..60 (46 chars): First Name (20) + Last Name (26), printable letters/spaces/punctuation, at least one letter in each
-      // - Indices 61..64 (4 chars): Base-32 encoded DOB (alphanumeric)
-      const header14 = rightTrimmed.substring(1, 15);
+    if (v === '1' || v === 'N' || v === '2' || v === '3' || v === 'M') {
+      // Indices 1..7 (7 chars): PDI (6, alphanumeric or spaces on SSN-redacted CACs) + PDT (1, alphanumeric or space)
+      // Indices 8..14 (7 chars): Base-32 EDIPI (alphanumeric)
+      // Indices 15..34 (20 chars): First Name (printable name chars + space padding, >= 1 letter)
+      // Indices 35..60 (26 chars): Last Name (printable name chars + space padding, >= 2 letters)
+      const pdiPdt = rightTrimmed.substring(1, 8);
+      const edipiBase32 = rightTrimmed.substring(8, 15);
       const firstField = rightTrimmed.substring(15, 35);
       const lastField = rightTrimmed.substring(35, 61);
-      const dobField = rightTrimmed.substring(61, 65);
+      const dobField = rightTrimmed.length >= 65 ? rightTrimmed.substring(61, 65) : '0000';
 
-      const validHeader = /^[A-Za-z0-9]{14}$/.test(header14);
+      const validHeader =
+        /^[A-Za-z0-9 ]{7}$/.test(pdiPdt) && /^[A-Za-z0-9 ]{7}$/.test(edipiBase32) && /[A-Za-z0-9]{4,}/.test(edipiBase32);
       const validNames =
         /^[A-Za-z0-9 '\-.,]+$/.test(firstField) &&
         /^[A-Za-z0-9 '\-.,]+$/.test(lastField) &&
-        /[A-Za-z]{2,}/.test(firstField) &&
+        /[A-Za-z]+/.test(firstField) &&
         /[A-Za-z]{2,}/.test(lastField);
-      const validDob = /^[A-Za-z0-9 ]{4}$/.test(dobField);
+      const validDob = /^[A-Za-z0-9 ]{0,4}$/.test(dobField);
 
       if (validHeader && validNames && validDob) {
-        const targetLen = v === 'N' ? 89 : 88;
+        if (rightTrimmed.length > 89) {
+          return rightTrimmed.slice(0, 89);
+        }
+        const targetLen = v === '1' ? 88 : 89;
         return rightTrimmed.padEnd(targetLen, ' ');
       }
     }
@@ -378,7 +385,13 @@ export function parseRealCacBarcode(rawPayload: string): BarcodeParseResult {
 
   if (target88 && (target88.length === 88 || target88.length === 89)) {
     const versionChar = target88.charAt(0).toUpperCase();
-    if (versionChar === '1' || versionChar === 'N') {
+    if (
+      versionChar === '1' ||
+      versionChar === 'N' ||
+      versionChar === '2' ||
+      versionChar === '3' ||
+      versionChar === 'M'
+    ) {
       try {
         // Authoritative DoD ID Bar Code SDK Formats v7.5.0 offsets:
         // Version: index 0 (1 char)
@@ -387,14 +400,12 @@ export function parseRealCacBarcode(rawPayload: string): BarcodeParseResult {
         // EDIPI: indices 8..14 (7 chars: Base-32 encoded 10-digit number)
         // First Name: indices 15..34 (20 chars, space-padded) -> substring(15, 35)
         // Last Name: indices 35..60 (26 chars, space-padded) -> substring(35, 61)
-        // Middle Initial: index 88 (89th character if Version N) -> charAt(88)
+        // Middle Initial: index 88 (89th character if Version N/2/3/M) -> charAt(88)
         const firstNameRaw = target88.substring(15, 35);
         const lastNameRaw = target88.substring(35, 61);
         let middleInitial = '';
 
-        // Middle Initial: Only Version N specifies an explicit 89th character (index 88) for MI.
-        // Version 1 (88 chars) does NOT have an 88th char MI field.
-        if (target88.length === 89 && versionChar === 'N') {
+        if (target88.length === 89 && versionChar !== '1') {
           middleInitial = target88.charAt(88);
         }
 

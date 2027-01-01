@@ -36,7 +36,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   return (
     <div className="welcome-screen space-y-6">
       {/* Privacy Notice Banner */}
-      <div className="banner banner-warning flex items-start gap-3 p-4 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-sm">
+      <div className="banner banner-warning flex items-start gap-3 p-4 sm:p-5 rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-sm">
         <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
         <div>
           <p className="font-semibold mb-1">Organizational Approval Required</p>
@@ -46,56 +46,56 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         </div>
       </div>
 
-      <div className="text-center py-4">
-        <div className="inline-flex items-center justify-center mb-3">
+      <div className="text-center py-4 space-y-2">
+        <div className="inline-flex items-center justify-center mb-2">
           <img
             src={jmasLogo}
             alt="JMAS Spartan Check-in Logo"
             className="w-24 h-24 rounded-full shadow-md select-none"
           />
         </div>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">Check-in</h1>
-        <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
-          Universal Windows &amp; mobile Name-Only ID check-in via Smart Card / NFC, Phone-to-.exe QR scanner, camera PDF417, USB scanners, and Office Google Drive export.
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">Check-in (JMAS)</h1>
+        <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed px-2">
+          Universal Windows &amp; Android Name-Only ID check-in via Smart Card / NFC, Phone-to-.exe QR scanner, front-of-CAC PDF417 camera, and Office Google Drive export.
         </p>
       </div>
 
-      {/* Main Actions */}
-      <div className="space-y-3">
+      {/* Main Actions — Generous touch spacing on mobile APK */}
+      <div className="space-y-3.5">
         {onQuickStartSession && (
           <button
             type="button"
             onClick={onQuickStartSession}
-            className="btn btn-primary w-full py-4 text-base font-semibold flex items-center justify-between shadow-md"
+            className="btn btn-primary w-full py-4 px-5 text-base font-semibold flex items-center justify-between gap-3 shadow-md"
           >
             <span>Quick Start Check-In (Instant Scanner)</span>
-            <ArrowRight className="w-5 h-5" />
+            <ArrowRight className="w-5 h-5 flex-shrink-0" />
           </button>
         )}
 
         <button
           type="button"
           onClick={onCreateSession}
-          className={`btn ${onQuickStartSession ? 'btn-secondary' : 'btn-primary'} w-full py-3.5 text-sm font-semibold flex items-center justify-between`}
+          className={`btn ${onQuickStartSession ? 'btn-secondary' : 'btn-primary'} w-full py-4 px-5 text-sm font-semibold flex items-center justify-between gap-3`}
         >
           <span>Create Custom Training Session</span>
-          <ArrowRight className="w-5 h-5" />
+          <ArrowRight className="w-5 h-5 flex-shrink-0" />
         </button>
 
         {!desktopInfo && onOpenPhoneToExeMode && (
           <button
             type="button"
             onClick={onOpenPhoneToExeMode}
-            className="btn btn-secondary w-full py-3.5 text-sm font-semibold flex items-center justify-between border-2 border-primary/30"
+            className="btn btn-secondary w-full py-4 px-5 text-sm font-semibold flex items-center justify-between gap-3 border-2 border-primary/30"
           >
-            <span className="flex items-center gap-2.5 text-left">
+            <span className="flex items-center gap-3 text-left min-w-0">
               <Smartphone className="w-5 h-5 text-primary flex-shrink-0" />
-              <span>
+              <span className="min-w-0">
                 <span className="block font-bold text-foreground">
                   Use Phone to Scan into PC (.exe)
                 </span>
-                <span className="block text-xs font-normal text-muted-foreground">
-                  Pair with Check-in (.exe) via QR &amp; beam CAC Name Only
+                <span className="block text-xs font-normal text-muted-foreground mt-0.5 leading-relaxed">
+                  Pair with Check-in (.exe) via QR &amp; beam CAC Camera / NFC Name Only
                 </span>
               </span>
             </span>

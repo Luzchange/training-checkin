@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { TrainingSession, Attendee } from '../types';
+import { TrainingSession, Attendee, formatEntryMethodExport } from '../types';
 import { GoogleDriveInfo } from '../types/desktop';
 import {
   buildAttendanceExcelXml,
@@ -757,7 +757,12 @@ export const ExportView: React.FC<ExportViewProps> = ({
                           : a.attendanceStatus === 'on_time'
                             ? 'ON TIME'
                             : null,
-                        a.gateLabel || a.entryMethod,
+                        a.gateLabel || null,
+                        a.entryMethod === 'nfc'
+                          ? 'Scanned with NFC'
+                          : !a.gateLabel
+                            ? formatEntryMethodExport(a.entryMethod)
+                            : null,
                       ]
                         .filter(Boolean)
                         .join(' • ')}

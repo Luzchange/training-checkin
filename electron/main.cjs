@@ -1,5 +1,6 @@
 const path = require('path');
 const fs = require('fs');
+const { execFile } = require('child_process');
 const {
   app,
   BrowserWindow,
@@ -1000,6 +1001,44 @@ function setupIpc() {
 
   ipcMain.handle('phone:set-primary-ip', (_event, ip) => {
     return phoneBridge.setPrimaryIp(typeof ip === 'string' ? ip : '');
+  });
+
+  ipcMain.handle('phone:check-firewall', () => {
+    if (process.platform !== 'win32') return Promise.resolve({ allowed: true });
+    return new Promise((resolve) => {
+      execFile(
+        'netsh.exe',
+        ['advfirewall', 'firewall', 'show', 'rule', 'name=Check-in JMAS Phone Bridge'],
+        { windowsHide: true },
+        (err, stdout) => {
+          const ok = !err && typeof stdout === 'string' && stdout.includes('Check-in JMAS Phone Bridge');
+          resolve({ allowed: ok });
+        }
+      );
+    });
+  });
+
+  ipcMain.handle('phone:allow-firewall', () => {
+    if (process.platform !== 'win32') return Promise.resolve({ ok: true });
+    return new Promise((resolve) => {
+      const psCmd =
+        'Start-Process -FilePath netsh.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList \'advfirewall firewall add rule name="Check-in JMAS Phone Bridge" dir=in action=allow protocol=TCP localport=8787-8789,8443-8445 profile=any\'';
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', psCmd],
+        { windowsHide: true },
+        (err) => {
+          if (err) {
+            resolve({
+              ok: false,
+              error: 'Administrator prompt was cancelled or blocked. Allow Check-in through Windows Defender Firewall for Private & Public networks.',
+            });
+            return;
+          }
+          resolve({ ok: true });
+        }
+      );
+    });
   });
 
   ipcMain.handle('scanner:select-exe', async () => {

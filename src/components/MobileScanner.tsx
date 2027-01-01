@@ -418,21 +418,25 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
     }
   };
 
-  const handleZoomChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const nextZoom = parseFloat(e.target.value);
-    setZoomLevel(nextZoom);
+  const applyQuickZoom = async (targetZoom: number) => {
+    const clamped = Math.min(trackCaps.zoom.max, Math.max(trackCaps.zoom.min, targetZoom));
+    setZoomLevel(clamped);
     if (!streamRef.current) return;
     const track = streamRef.current.getVideoTracks()[0];
     if (track && typeof track.applyConstraints === 'function') {
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         await (track as any).applyConstraints({
-          advanced: [{ zoom: nextZoom }],
+          advanced: [{ zoom: clamped }],
         });
       } catch {
         // Ignore transient zoom apply errors
       }
     }
+  };
+
+  const handleZoomChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    await applyQuickZoom(parseFloat(e.target.value));
   };
 
   const handleRefocus = async () => {
@@ -479,9 +483,9 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
     (activeCamera === null && preferredFacing === 'environment');
 
   return (
-    <div className="mobile-scanner space-y-3">
+    <div className="mobile-scanner space-y-4">
       {/* Camera Lens & Device Selector Card */}
-      <div className="p-3 rounded-xl border border-border bg-card space-y-2.5">
+      <div className="p-4 rounded-xl border border-border bg-card space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Camera className="w-4 h-4 text-primary flex-shrink-0" />
@@ -662,8 +666,8 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
         </div>
       )}
 
-      {/* Viewfinder and Camera Feed */}
-      <div className="relative rounded-2xl overflow-hidden bg-card border-2 border-border shadow-inner aspect-[4/3] sm:aspect-[16/10] max-h-[420px] w-full flex items-center justify-center">
+      {/* Viewfinder and Camera Feed — Tall portrait-friendly CAC & ID target box */}
+      <div className="relative rounded-2xl overflow-hidden bg-card border-2 border-border shadow-inner aspect-[4/3] sm:aspect-[16/10] min-h-[320px] max-h-[460px] w-full flex items-center justify-center">
         {isScanning ? (
           <>
             <video
@@ -674,17 +678,17 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
               onClick={trackCaps.canRefocus ? handleRefocus : undefined}
               className="w-full h-full object-cover bg-black"
             />
-            {/* Reticle / Target Overlay */}
+            {/* Reticle / Target Overlay — Supports both upright (portrait) & sideways (landscape) CAC front PDF417 */}
             <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-between p-3.5">
               <div className="bg-black/75 backdrop-blur-sm text-white px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 shadow">
                 <img src={jmasLogo} alt="" className="w-4 h-4 rounded-full" />
                 <span>
-                  {activeCamera?.role === 'front' ? 'Front Camera' : 'Back Camera'} &bull; Align ID PDF417 Barcode
+                  {activeCamera?.role === 'front' ? 'Front Camera' : 'Back Camera'} &bull; Front of CAC (Upright or Sideways)
                 </span>
               </div>
 
-              {/* Wide ID Barcode Target Box */}
-              <div className="relative w-72 max-w-[86%] h-36 border-2 border-primary/90 rounded-xl shadow-[0_0_0_9999px_rgba(0,0,0,0.52)]">
+              {/* Dual-Orientation CAC Front PDF417 Target Box */}
+              <div className="relative w-72 max-w-[82%] h-48 border-2 border-primary/90 rounded-xl shadow-[0_0_0_9999px_rgba(0,0,0,0.52)]">
                 <div className="absolute -top-1 -left-1 w-4 h-4 border-t-2 border-l-2 border-primary" />
                 <div className="absolute -top-1 -right-1 w-4 h-4 border-t-2 border-r-2 border-primary" />
                 <div className="absolute -bottom-1 -left-1 w-4 h-4 border-b-2 border-l-2 border-primary" />
@@ -693,7 +697,7 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
               </div>
 
               <div className="text-[11px] text-white/95 bg-black/75 px-3 py-1 rounded-full text-center">
-                CAC Front 2D Barcode or Driver&apos;s License Back 2D Barcode
+                Hold Front of CAC 6–8 in. away in bright light (avoid glare)
               </div>
             </div>
           </>
@@ -738,9 +742,9 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
         </div>
       )}
 
-      {/* Hardware Zoom Slider (shown when camera track exposes optical/hardware zoom) */}
+      {/* Hardware Zoom Slider + 1-Tap CAC Macro Presets */}
       {isScanning && trackCaps.zoom.supported && (
-        <div className="flex items-center gap-3 px-3 py-2 rounded-xl bg-card border border-border text-xs">
+        <div className="flex flex-wrap items-center gap-3 px-3.5 py-2.5 rounded-xl bg-card border border-border text-xs">
           <span className="font-semibold text-muted-foreground whitespace-nowrap">
             Zoom {zoomLevel.toFixed(1)}x
           </span>
@@ -754,6 +758,24 @@ export const MobileScanner: React.FC<MobileScannerProps> = ({
             onChange={handleZoomChange}
             className="flex-1 accent-primary cursor-pointer"
           />
+          {trackCaps.zoom.max >= 1.5 && (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void applyQuickZoom(1)}
+                className="px-2 py-1 rounded-lg border border-border bg-muted text-[11px] font-semibold"
+              >
+                1x
+              </button>
+              <button
+                type="button"
+                onClick={() => void applyQuickZoom(Math.min(trackCaps.zoom.max, 1.5))}
+                className="px-2 py-1 rounded-lg border border-primary/30 bg-primary/10 text-primary text-[11px] font-semibold"
+              >
+                1.5x CAC
+              </button>
+            </div>
+          )}
         </div>
       )}
 

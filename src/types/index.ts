@@ -3,8 +3,12 @@
  * Strictly enforces minimum attendee data retention.
  */
 
-export type EntryMethod = 'scan' | 'manual' | 'synthetic_demo';
+export type EntryMethod = 'scan' | 'nfc' | 'manual' | 'synthetic_demo';
 export type AttendanceTimingStatus = 'on_time' | 'late';
+
+export function formatEntryMethodExport(method: EntryMethod): string {
+  return method === 'nfc' ? 'Scanned with NFC' : method;
+}
 
 export interface Attendee {
   id: string; // Application-generated unique ID (UUID v4)
@@ -43,6 +47,7 @@ export interface BarcodeParseResult {
   displayName?: string;
   unit?: string;
   rawSymbology?: string;
+  sourceType?: 'nfc' | 'barcode';
   errorMessage?: string;
   uncertaintyWarning?: string;
   isSynthetic?: boolean;

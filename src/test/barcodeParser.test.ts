@@ -123,6 +123,28 @@ describe('Barcode Parser Service - CAC & Security Tests', () => {
     expect(parseRealCacBarcode(lower).displayName).toBe('ROE, JANE Q');
   });
 
+  it('parses post-2011 SSN-redacted Front-of-CAC PDF417 barcodes (spaces in PDI offsets 1..6 + trimmed trailing spaces + Version 2)', () => {
+    // Post-2011 DoD CACs redact SSN in PDI (indices 1..6 become spaces) and often trim trailing spaces when MI is blank
+    const ssnRedactedPdi = '      '; // 6 spaces for redacted PDI
+    const pdt = 'S';
+    const edipi32 = '1G9K2M4';
+    const fn = 'MARTIN'.padEnd(20, ' ');
+    const ln = 'GAKURIA'.padEnd(26, ' ');
+    const trimmedPost2011 = `N${ssnRedactedPdi}${pdt}${edipi32}${fn}${ln}000000A`.replace(/ +$/, '');
+    expect(trimmedPost2011.length).toBeLessThan(88);
+
+    const parsed = parseBarcodePayload(trimmedPost2011);
+    expect(parsed.status).toBe('success');
+    expect(parsed.displayName).toBe('GAKURIA, MARTIN');
+
+    // Version '2' 89-char CAC front PDF417 with redacted PDI and Middle Initial
+    const v2Payload = `2      S${edipi32}${fn}${ln}${'0'.repeat(14)}A${'0'.repeat(12)}G`;
+    expect(v2Payload.length).toBe(89);
+    const parsedV2 = parseBarcodePayload(v2Payload);
+    expect(parsedV2.status).toBe('success');
+    expect(parsedV2.displayName).toBe('GAKURIA, MARTIN G');
+  });
+
   it('parses DoD IDUS sponsor/dependent PDF417', () => {
     const payload = 'IDUS3XXXX1' + 'SMITH, JANE M'.padEnd(27, ' ') + '123456789';
     const r = parseRealCacBarcode(payload);

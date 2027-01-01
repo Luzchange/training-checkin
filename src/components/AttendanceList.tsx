@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Attendee } from '../types';
 import { formatDurationMinutes } from '../services/attendanceMetrics';
-import { Search, Trash2, Edit3, Check, X, Undo, Users, LogOut } from 'lucide-react';
+import { Search, Trash2, Edit3, Check, X, Undo, Users, LogOut, Nfc } from 'lucide-react';
 
 interface AttendanceListProps {
   attendees: Attendee[];
@@ -31,7 +31,8 @@ export const AttendanceList: React.FC<AttendanceListProps> = ({
     const q = searchQuery.toLowerCase();
     const matchName = a.displayName.toLowerCase().includes(q);
     const matchUnit = a.unit ? a.unit.toLowerCase().includes(q) : false;
-    return matchName || matchUnit;
+    const matchNfc = a.entryMethod === 'nfc' && 'scanned with nfc'.includes(q);
+    return matchName || matchUnit || matchNfc;
   });
 
   const startEdit = (a: Attendee) => {
@@ -182,6 +183,12 @@ export const AttendanceList: React.FC<AttendanceListProps> = ({
                               ON TIME
                             </span>
                           )}
+                          {attendee.entryMethod === 'nfc' && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/25">
+                              <Nfc className="w-3 h-3" />
+                              <span>Scanned with NFC</span>
+                            </span>
+                          )}
                           {attendee.gateLabel && (
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
                               {attendee.gateLabel}
@@ -206,7 +213,9 @@ export const AttendanceList: React.FC<AttendanceListProps> = ({
                             </>
                           )}
                           <span>&bull;</span>
-                          <span className="capitalize">{attendee.entryMethod}</span>
+                          <span className={attendee.entryMethod === 'nfc' ? 'text-primary font-semibold' : 'capitalize'}>
+                            {attendee.entryMethod === 'nfc' ? 'Scanned with NFC' : attendee.entryMethod}
+                          </span>
                           {attendee.unit && (
                             <>
                               <span>&bull;</span>

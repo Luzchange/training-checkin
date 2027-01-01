@@ -134,7 +134,7 @@ describe('All 6 Advanced Attendance & Deployment Features', () => {
         durationMinutes: 90,
         attendanceStatus: 'late',
         gateLabel: 'Gate 2',
-        entryMethod: 'scan',
+        entryMethod: 'nfc',
       },
     ];
 
@@ -156,6 +156,7 @@ describe('All 6 Advanced Attendance & Deployment Features', () => {
     expect(screen.getByText('LATE')).toBeInTheDocument();
     expect(screen.getByText('Gate 1')).toBeInTheDocument();
     expect(screen.getByText('Gate 2')).toBeInTheDocument();
+    expect(screen.getAllByText('Scanned with NFC').length).toBeGreaterThan(0);
     expect(screen.getByText(/1h 30m/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Sign out DOE, JOHN A/i }));
@@ -217,15 +218,17 @@ describe('All 6 Advanced Attendance & Deployment Features', () => {
         durationMinutes: 120,
         attendanceStatus: 'on_time',
         gateLabel: 'Gate 1',
-        entryMethod: 'scan',
+        entryMethod: 'nfc',
       },
     ];
 
     const csv = buildAttendanceCsv(session, attendees);
     expect(csv).toContain('Check-out Timestamp (ISO),Duration,Credit Hours,Attendance Status,Gate / Entrance');
+    expect(csv).toContain('Scanned with NFC');
     expect(csv).toContain('2h,2.00 hrs,On-Time,Gate 1');
 
     const xls = buildAttendanceExcelXml(session, attendees);
+    expect(xls).toContain('Scanned with NFC');
     expect(xls).toContain('2.00 hrs');
     expect(xls).toContain('Gate 1');
 

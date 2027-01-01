@@ -9,10 +9,12 @@ import {
   Play,
   Square,
   ShieldCheck,
+  ShieldAlert,
   ArrowLeft,
   Send,
   Copy,
   Check,
+  Nfc,
 } from 'lucide-react';
 import {
   encodeQrMatrix,
@@ -22,6 +24,7 @@ import {
   pingDesktopCompanion,
   sendNameOnlyScanToDesktop,
 } from '../services/phoneCompanionService';
+import { NfcCardEvent, parseNfcCardEvent } from '../services/nfcParser';
 import { BarcodeParseResult, ScanFeedbackOptions } from '../types';
 import { triggerScanFeedback } from '../services/feedbackService';
 import { MobileScanner } from './MobileScanner';
@@ -80,7 +83,10 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
   onToggleAutoConfirmDesktopPhoneScans,
 }) => {
   const desktopBridge = typeof window !== 'undefined' ? window.desktopBridge : undefined;
+  const androidNfc = typeof window !== 'undefined' ? window.AndroidNfcBridge : undefined;
   const isDesktop = Boolean(desktopBridge?.isDesktop);
+  const hasAndroidNfc = Boolean(androidNfc?.isNfcSupported?.());
+  const androidNfcEnabled = Boolean(androidNfc?.isNfcEnabled?.());
 
   // ==================== DESKTOP (.EXE) RECEIVER STATE ====================
   const [bridgeStatus, setBridgeStatus] = useState<PhoneBridgeStatus>({
@@ -98,9 +104,12 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
     lastScanAt: '',
     message: 'Starting Phone-to-EXE local bridge...',
   });
-  const [qrMode, setQrMode] = useState<'browser' | 'apk'>('browser');
+  const [qrMode, setQrMode] = useState<'apk' | 'browser'>('apk');
   const [desktopBusy, setDesktopBusy] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [firewallAllowed, setFirewallAllowed] = useState<boolean | null>(null);
+  const [firewallBusy, setFirewallBusy] = useState(false);
+  const [firewallError, setFirewallError] = useState<string | null>(null);
 
   // ==================== PHONE (.APK / MOBILE WEB) SENDER STATE ====================
   const [serverInput, setServerInput] = useState<string>(() => {
@@ -127,10 +136,17 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
   const [airGapRelayQr, setAirGapRelayQr] = useState<string | null>(null);
   const [gateLabel, setGateLabel] = useState<string>('Gate 1');
 
-  // Desktop: Start & subscribe to PhoneCompanionBridge automatically
+  // Desktop: Start & subscribe to PhoneCompanionBridge + check Windows Firewall rule
   useEffect(() => {
     if (!desktopBridge?.startPhoneBridge) return;
     let mounted = true;
+
+    desktopBridge
+      .checkPhoneFirewall?.()
+      .then((res) => {
+        if (mounted && res) setFirewallAllowed(Boolean(res.allowed));
+      })
+      .catch(() => {});
 
     desktopBridge
       .getPhoneBridgeStatus?.()
@@ -155,6 +171,24 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
       if (unsub) unsub();
     };
   }, [desktopBridge]);
+
+  const handleAllowWindowsFirewall = async () => {
+    if (!desktopBridge?.allowPhoneFirewall) return;
+    setFirewallBusy(true);
+    setFirewallError(null);
+    try {
+      const res = await desktopBridge.allowPhoneFirewall();
+      if (res?.ok) {
+        setFirewallAllowed(true);
+      } else {
+        setFirewallError(
+          res?.error || 'Administrator prompt was cancelled. Approve the Windows UAC prompt to open ports 8787 & 8443.'
+        );
+      }
+    } finally {
+      setFirewallBusy(false);
+    }
+  };
 
   const handleToggleDesktopBridge = async () => {
     if (!desktopBridge) return;
@@ -187,31 +221,35 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
     if (next) setBridgeStatus(next);
   };
 
-  // Phone: Connect to PC (.exe) with Gate Label
-  const connectToDesktop = useCallback(async (hostRaw: string, pinRaw: string, gateRaw?: string) => {
-    setPairingError(null);
-    setPairingBusy(true);
-    try {
-      const normalizedUrl = normalizeServerUrl(hostRaw);
-      const activeGate = (gateRaw ?? gateLabel).trim() || 'Gate 1';
-      const res = await pingDesktopCompanion(normalizedUrl, pinRaw, activeGate);
-      if (res.ok) {
-        setPairedServerUrl(normalizedUrl);
-        setPairedPcName(res.pcName || normalizedUrl);
-        setServerInput(normalizedUrl);
-        setPinInput(pinRaw.trim());
-        setScanningPairQr(false);
-        setSendStatusNotice(
-          `Connected to ${res.pcName || 'Windows .exe'} as ${activeGate} — scan CAC front barcodes below!`
-        );
-      } else {
-        setPairedServerUrl('');
-        setPairingError(res.error || 'Could not pair with PC (.exe).');
+  // Phone: Connect to PC (.exe) with Gate Label & multi-IP probing
+  const connectToDesktop = useCallback(
+    async (hostRaw: string, pinRaw: string, gateRaw?: string, candidateUrls?: string[]) => {
+      setPairingError(null);
+      setPairingBusy(true);
+      try {
+        const normalizedUrl = normalizeServerUrl(hostRaw);
+        const activeGate = (gateRaw ?? gateLabel).trim() || 'Gate 1';
+        const res = await pingDesktopCompanion(normalizedUrl, pinRaw, activeGate, candidateUrls);
+        if (res.ok) {
+          const confirmedUrl = res.matchedUrl || normalizedUrl;
+          setPairedServerUrl(confirmedUrl);
+          setPairedPcName(res.pcName || confirmedUrl);
+          setServerInput(confirmedUrl);
+          setPinInput(pinRaw.trim());
+          setScanningPairQr(false);
+          setSendStatusNotice(
+            `Connected to ${res.pcName || 'Windows .exe'} as ${activeGate} — scan CAC front barcode or tap via NFC!`
+          );
+        } else {
+          setPairedServerUrl('');
+          setPairingError(res.error || 'Could not pair with PC (.exe).');
+        }
+      } finally {
+        setPairingBusy(false);
       }
-    } finally {
-      setPairingBusy(false);
-    }
-  }, [gateLabel]);
+    },
+    [gateLabel]
+  );
 
   // Auto-connect on phone if launched from ?remote=1&pin=XXXXXX QR URL
   useEffect(() => {
@@ -229,7 +267,7 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
       const pair = parsePhonePairingQr(rawText);
       if (pair) {
         triggerScanFeedback('success', feedbackOptions);
-        void connectToDesktop(pair.serverUrl, pair.pin);
+        void connectToDesktop(pair.serverUrl, pair.pin, undefined, pair.candidateUrls);
         return true;
       }
       return false;
@@ -242,13 +280,14 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
       if (result.status !== 'success' || !result.displayName) {
         triggerScanFeedback('warning', feedbackOptions);
         setPairingError(
-          result.errorMessage || 'Barcode not recognized. Aim at the front 2D PDF417 barcode on the CAC.'
+          result.errorMessage || 'Card not recognized. Hold the front 2D PDF417 barcode 6–8 in. from camera or tap contactless CAC via NFC.'
         );
         return;
       }
 
       setPairingError(null);
       const nameOnly = result.displayName;
+      const isNfc = result.sourceType === 'nfc';
 
       // Always prepare optional air-gap Name-Only QR relay badge ("CHECKIN:LAST:FIRST:MI")
       const [lastPart = '', givenPart = ''] = nameOnly.split(',', 2);
@@ -260,18 +299,24 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
         triggerScanFeedback('success', feedbackOptions);
         setLastSentName(nameOnly);
         setSendStatusNotice(
-          `Scanned Name Only: ${nameOnly}. Pair with PC (.exe) above to beam automatically, or show the QR relay below to the PC camera.`
+          `${isNfc ? 'Scanned with NFC' : 'Scanned Name Only'}: ${nameOnly}. Pair with PC (.exe) above to beam automatically, or show the QR relay below.`
         );
         return;
       }
 
-      const res = await sendNameOnlyScanToDesktop(pairedServerUrl, pinInput, nameOnly, gateLabel);
+      const res = await sendNameOnlyScanToDesktop(
+        pairedServerUrl,
+        pinInput,
+        nameOnly,
+        gateLabel,
+        isNfc
+      );
       if (res.ok) {
         triggerScanFeedback('success', feedbackOptions);
         setSentCount((c) => c + 1);
         setLastSentName(res.displayName || nameOnly);
         setSendStatusNotice(
-          `Sent Name Only (${gateLabel}) to ${pairedPcName}: ${res.displayName || nameOnly}`
+          `Sent ${isNfc ? 'Scanned with NFC' : 'Name Only'} (${gateLabel}) to ${pairedPcName}: ${res.displayName || nameOnly}`
         );
       } else {
         triggerScanFeedback('warning', feedbackOptions);
@@ -280,6 +325,32 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
     },
     [pairedServerUrl, pinInput, pairedPcName, gateLabel, feedbackOptions]
   );
+
+  // Phone (.apk): Enable Native Android NFC tap-to-beam directly to Windows .exe!
+  useEffect(() => {
+    if (isDesktop || !hasAndroidNfc || !androidNfc) return;
+    if (androidNfc.isNfcEnabled()) {
+      androidNfc.setReaderActive(true);
+    }
+
+    const onAndroidNfc = (ev: Event) => {
+      const custom = ev as CustomEvent<NfcCardEvent>;
+      if (!custom.detail) return;
+      const parsed = parseNfcCardEvent({
+        ...custom.detail,
+        readerName: custom.detail.readerName || 'Android NFC',
+        receivedAt: new Date().toISOString(),
+      });
+      void handlePhoneIdParsed(
+        parsed.status === 'success' ? { ...parsed, sourceType: 'nfc' } : parsed
+      );
+    };
+
+    window.addEventListener('androidNfcCard', onAndroidNfc);
+    return () => {
+      window.removeEventListener('androidNfcCard', onAndroidNfc);
+    };
+  }, [isDesktop, hasAndroidNfc, androidNfc, handlePhoneIdParsed]);
 
   // ============================================================================
   // RENDER: WINDOWS .EXE RECEIVER PANEL
@@ -291,7 +362,7 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
 
     return (
       <div className="phone-companion-desktop space-y-4">
-        <div className="p-4 rounded-xl border border-border bg-card space-y-4">
+        <div className="p-4 sm:p-5 rounded-xl border border-border bg-card space-y-4">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center flex-shrink-0">
@@ -302,7 +373,7 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
                   Use Phone to Scan CAC into .exe (Name Only)
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  Pair Check-in Android APK or iPhone/Android browser over Wi-Fi or Mobile Hotspot
+                  Pair Check-in Android APK (Camera + NFC) or iPhone/Android browser over Wi-Fi / Hotspot
                 </p>
               </div>
             </div>
@@ -329,21 +400,50 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
             </span>
           </div>
 
+          {/* 1-Click Windows Firewall Unblocker (Fixes "Could not reach Check-in (.exe)" on Public Wi-Fi!) */}
+          {firewallAllowed === false && (
+            <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 space-y-2.5">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                <div className="text-xs space-y-1">
+                  <p className="font-bold text-foreground">
+                    Allow Windows Firewall for Same-Wi-Fi Phone Connection
+                  </p>
+                  <p className="text-muted-foreground leading-relaxed">
+                    Windows blocks incoming phone connections on Wi-Fi networks marked &ldquo;Public&rdquo; by default. Click once below to open local ports <code>8787</code> &amp; <code>8443</code> so your phone APK connects immediately.
+                  </p>
+                </div>
+              </div>
+              {firewallError && (
+                <p className="text-xs text-destructive font-medium">{firewallError}</p>
+              )}
+              <button
+                type="button"
+                disabled={firewallBusy}
+                onClick={handleAllowWindowsFirewall}
+                className="btn btn-primary w-full py-2.5 text-xs font-semibold flex items-center justify-center gap-2"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>
+                  {firewallBusy
+                    ? 'Waiting for Windows Administrator Prompt...'
+                    : 'Allow Windows Firewall for Phone Scanner (1-Click Fix)'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {firewallAllowed === true && (
+            <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 flex-shrink-0" />
+              <span>Windows Firewall Ready — Phone APK &amp; Browser connections allowed on local Wi-Fi.</span>
+            </div>
+          )}
+
           {isRunning && (
             <div className="p-4 rounded-2xl border border-border bg-muted/30 flex flex-col items-center text-center space-y-3">
-              {/* QR Mode Switcher — Universal Camera URL QR selected by default */}
+              {/* QR Mode Switcher — Android APK QR selected by default for instant Capacitor pairing */}
               <div className="inline-flex rounded-lg bg-muted p-0.5 border border-border text-xs">
-                <button
-                  type="button"
-                  onClick={() => setQrMode('browser')}
-                  className={`px-3 py-1.5 rounded-md font-semibold transition-colors cursor-pointer ${
-                    qrMode === 'browser'
-                      ? 'bg-primary text-primary-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Camera / Web URL QR
-                </button>
                 <button
                   type="button"
                   onClick={() => setQrMode('apk')}
@@ -355,6 +455,17 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
                 >
                   Android APK QR
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setQrMode('browser')}
+                  className={`px-3 py-1.5 rounded-md font-semibold transition-colors cursor-pointer ${
+                    qrMode === 'browser'
+                      ? 'bg-primary text-primary-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  iPhone / Web URL QR
+                </button>
               </div>
 
               {activeQrValue ? (
@@ -362,29 +473,31 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
                   <QrCodeSvg
                     value={activeQrValue}
                     label={
-                      qrMode === 'browser'
-                        ? 'Scan QR Code to Open IP Address & Scanner on Phone'
-                        : 'Android APK Phone-to-EXE Pairing QR Code'
+                      qrMode === 'apk'
+                        ? 'Android APK Phone-to-EXE Pairing QR Code'
+                        : 'Scan QR Code to Open IP Address & Scanner on Phone'
                     }
                   />
                   <span className="text-[11px] font-semibold text-primary">
-                    Scan QR Code Above to Load IP &amp; PIN Automatically
+                    {qrMode === 'apk'
+                      ? 'Scan inside Check-in APK to Pair All Local Wi-Fi IPs Automatically'
+                      : 'Scan with Phone Camera App to Open Browser Scanner'}
                   </span>
                 </div>
               ) : null}
 
               <div className="space-y-2 max-w-md w-full">
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  {qrMode === 'browser' ? (
+                  {qrMode === 'apk' ? (
                     <>
-                      Scan the QR code with your <strong>iPhone or Android Camera app</strong> (or inside the Check-in APK) to load{' '}
-                      <code className="text-[11px] font-mono break-all">{bridgeStatus.webScannerUrl}</code>{' '}
-                      automatically (accept the local certificate prompt once to enable camera).
+                      Open the <strong>Check-in (JMAS) APK</strong> on your Android phone, tap{' '}
+                      <strong>To PC (.exe)</strong>, and scan this QR code (or enter the IP &amp; PIN below).
                     </>
                   ) : (
                     <>
-                      Open the <strong>Check-in APK</strong> on your Android phone, tap{' '}
-                      <strong>Use Phone to Scan into PC (.exe)</strong>, and scan this QR code.
+                      Scan with your <strong>iPhone or Android Camera app</strong> to open{' '}
+                      <code className="text-[11px] font-mono break-all">{bridgeStatus.webScannerUrl}</code>{' '}
+                      (accept the local certificate prompt once to enable camera).
                     </>
                   )}
                 </p>
@@ -420,7 +533,7 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
               <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2 text-left pt-1">
                 <div className="p-2.5 rounded-xl bg-card border border-border">
                   <span className="text-[10px] font-semibold uppercase text-muted-foreground block">
-                    PC Address (APK Port)
+                    PC Address (APK Port {bridgeStatus.httpPort})
                   </span>
                   {bridgeStatus.ips.length > 1 ? (
                     <select
@@ -473,7 +586,7 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
                   Multi-Phone &rarr; .exe Name-Only Box ({bridgeStatus.scansReceived} received)
                 </span>
                 <span className="font-mono font-bold text-sm text-foreground block truncate mt-0.5">
-                  {bridgeStatus.lastScanName || 'Waiting for CAC scans from 1 or more paired phones...'}
+                  {bridgeStatus.lastScanName || 'Waiting for CAC scans or NFC taps from paired phones...'}
                 </span>
               </div>
               <CheckCircle2
@@ -505,7 +618,7 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
                   Instant Check-In from Paired Phone
                 </span>
                 <span className="text-[11px] text-muted-foreground block">
-                  Automatically add verified Name-Only scans sent from your phone (duplicates still prompt).
+                  Automatically add verified Name-Only &amp; NFC scans sent from your phone (duplicates still prompt).
                 </span>
               </div>
               <input
@@ -520,10 +633,8 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
           <div className="p-3 rounded-lg bg-muted/40 border border-border text-[11px] text-muted-foreground flex items-start gap-2 leading-relaxed">
             <Wifi className="w-4 h-4 text-primary flex-shrink-0 mt-0.5" />
             <div>
-              <strong className="text-foreground">Works Offline via Hotspot:</strong> In classrooms
-              or field sites without shared Wi-Fi, turn on <strong>Mobile Hotspot</strong> on your
-              phone or Windows laptop and connect the two directly. Raw CAC data never leaves the
-              phone — only the cardholder&apos;s name is sent.
+              <strong className="text-foreground">Tip if School / Guest Wi-Fi Isolates Devices:</strong>{' '}
+              Some guest Wi-Fi routers block phone-to-PC traffic (AP Isolation). If blocked even after allowing Windows Firewall, turn on <strong>Mobile Hotspot</strong> on your phone or Windows PC for a direct connection.
             </div>
           </div>
 
@@ -565,59 +676,79 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
   }
 
   // ============================================================================
-  // RENDER: PHONE (.APK / MOBILE BROWSER) SENDER PANEL
+  // RENDER: PHONE (.APK / MOBILE BROWSER) SENDER PANEL — SPACIOUS MOBILE LAYOUT
   // ============================================================================
   const isPaired = Boolean(pairedServerUrl);
 
   return (
-    <div className="phone-companion-sender space-y-4">
+    <div className="phone-companion-sender space-y-5">
       {onBack && (
         <button
           type="button"
           onClick={onBack}
-          className="btn btn-ghost text-xs px-2.5 py-1.5 flex items-center gap-1.5"
+          className="btn btn-ghost text-sm px-3 py-2 flex items-center gap-2"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back</span>
+          <span>Back to Home</span>
         </button>
       )}
 
-      {/* Pairing Connection Card */}
-      <div className="p-4 rounded-xl border border-border bg-card space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Smartphone className="w-5 h-5 text-primary flex-shrink-0" />
+      {/* Spacious Pairing Connection Card */}
+      <div className="p-5 rounded-2xl border border-border bg-card space-y-4 shadow-xs">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center flex-shrink-0">
+              <Smartphone className="w-5 h-5" />
+            </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-foreground truncate">
-                Phone &rarr; PC (.exe) CAC Scanner
+              <h2 className="text-base font-bold text-foreground">
+                Phone &rarr; PC (.exe)
               </h2>
-              <p className="text-[11px] text-muted-foreground">
-                Scans CAC PDF417 locally &amp; beams Name Only to Check-in (.exe)
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Scans CAC Camera / NFC locally &amp; beams Name Only
               </p>
             </div>
           </div>
 
           <span
-            className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border flex-shrink-0 ${
+            className={`text-xs font-semibold px-3 py-1 rounded-full border flex-shrink-0 ${
               isPaired
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                 : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
             }`}
           >
-            {isPaired ? `${gateLabel} (${sentCount} sent)` : 'Not Paired'}
+            {isPaired ? `${gateLabel} (${sentCount})` : 'Not Paired'}
           </span>
         </div>
 
-        {/* Multi-Phone Gate / Door Tag Selector */}
-        <div className="grid grid-cols-5 gap-2 items-center">
-          <label htmlFor="phone-gate-select" className="text-xs font-semibold text-muted-foreground col-span-2">
-            Entrance / Gate Tag:
+        {/* Native Android NFC Tap Indicator (when phone supports NFC) */}
+        {hasAndroidNfc && (
+          <div className="p-3 rounded-xl bg-primary/5 border border-primary/25 text-xs flex items-center gap-2.5">
+            <Nfc className="w-4 h-4 text-primary flex-shrink-0" />
+            <span className="text-foreground leading-relaxed">
+              {androidNfcEnabled ? (
+                <>
+                  <strong>Scanned with NFC Ready:</strong> Tap a contactless CAC or NFC badge to the back of your phone at any time, or scan the front 2D barcode below.
+                </>
+              ) : (
+                <>
+                  <strong>NFC Available:</strong> Turn on NFC in Android Settings to tap contactless CACs (&ldquo;Scanned with NFC&rdquo;).
+                </>
+              )}
+            </span>
+          </div>
+        )}
+
+        {/* Multi-Phone Gate / Door Tag Selector (Stacked spaciously on narrow screens) */}
+        <div className="space-y-1.5">
+          <label htmlFor="phone-gate-select" className="text-xs font-semibold text-muted-foreground block">
+            Entrance / Gate Tag
           </label>
           <select
             id="phone-gate-select"
             value={gateLabel}
             onChange={(e) => setGateLabel(e.target.value)}
-            className="input col-span-3 text-xs py-1.5 px-2.5"
+            className="input w-full text-sm py-2.5 px-3"
           >
             <option value="Gate 1">Gate 1 (Main)</option>
             <option value="Gate 2">Gate 2</option>
@@ -629,12 +760,12 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
         </div>
 
         {isPaired ? (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <span className="font-bold text-emerald-800 dark:text-emerald-300 block truncate">
+          <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs flex items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <span className="font-bold text-sm text-emerald-800 dark:text-emerald-300 block truncate">
                 Connected to {pairedPcName}
               </span>
-              <span className="font-mono text-[11px] text-muted-foreground block truncate">
+              <span className="font-mono text-xs text-muted-foreground block truncate">
                 {pairedServerUrl} &bull; Name-Only Mode
               </span>
             </div>
@@ -645,68 +776,81 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
                 setPairedPcName('');
                 setSendStatusNotice(null);
               }}
-              className="btn btn-outline text-[11px] px-2.5 py-1 flex-shrink-0"
+              className="btn btn-outline text-xs px-3 py-2 flex-shrink-0"
             >
               Change PC
             </button>
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <button
               type="button"
               onClick={() => setScanningPairQr((v) => !v)}
-              className="btn btn-primary w-full py-2.5 text-xs font-semibold flex items-center justify-center gap-2"
+              className="btn btn-primary w-full py-3.5 text-sm font-semibold flex items-center justify-center gap-2 shadow-xs"
             >
               <QrCode className="w-4 h-4" />
               <span>
                 {scanningPairQr
                   ? 'Point Camera Below at PC Pairing QR...'
-                  : 'Scan PC Pairing QR Code with Camera'}
+                  : 'Scan PC Pairing QR Code'}
               </span>
             </button>
 
-            <div className="grid grid-cols-3 gap-2">
-              <input
-                type="text"
-                aria-label="PC IP and port"
-                placeholder="192.168.1.25:8787"
-                value={serverInput}
-                onChange={(e) => setServerInput(e.target.value)}
-                className="input col-span-2 text-xs font-mono"
-              />
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                aria-label="6-digit pairing PIN"
-                placeholder="6-digit PIN"
-                value={pinInput}
-                onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                className="input col-span-1 text-xs font-mono text-center tracking-widest"
-              />
+            <div className="space-y-2.5">
+              <div>
+                <label htmlFor="pc-ip-input" className="text-xs font-semibold text-muted-foreground block mb-1">
+                  Or Enter PC IP Address &amp; Port
+                </label>
+                <input
+                  id="pc-ip-input"
+                  type="text"
+                  aria-label="PC IP and port"
+                  placeholder="192.168.1.152:8787"
+                  value={serverInput}
+                  onChange={(e) => setServerInput(e.target.value)}
+                  className="input w-full text-sm font-mono"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="pc-pin-input" className="text-xs font-semibold text-muted-foreground block mb-1">
+                  6-Digit Pairing PIN
+                </label>
+                <input
+                  id="pc-pin-input"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  aria-label="6-digit pairing PIN"
+                  placeholder="644039"
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="input w-full text-base font-mono text-center tracking-widest"
+                />
+              </div>
             </div>
 
             <button
               type="button"
               disabled={pairingBusy || !serverInput.trim() || pinInput.length !== 6}
               onClick={() => connectToDesktop(serverInput, pinInput)}
-              className="btn btn-secondary w-full py-2 text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="btn btn-secondary w-full py-3 text-sm font-semibold flex items-center justify-center gap-2"
             >
-              <Send className="w-3.5 h-3.5" />
-              <span>{pairingBusy ? 'Connecting to PC...' : 'Connect to PC (.exe)'}</span>
+              <Send className="w-4 h-4" />
+              <span>{pairingBusy ? 'Connecting to PC (.exe)...' : 'Connect to PC (.exe)'}</span>
             </button>
           </div>
         )}
 
         {pairingError && (
-          <div className="p-2.5 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-xs flex items-start gap-2">
+          <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs flex items-start gap-2.5 leading-relaxed">
             <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <span>{pairingError}</span>
           </div>
         )}
 
         {sendStatusNotice && (
-          <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 dark:text-emerald-200 text-xs flex items-start gap-2">
+          <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 dark:text-emerald-200 text-xs flex items-start gap-2.5 leading-relaxed">
             <CheckCircle2 className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <span className="font-medium">{sendStatusNotice}</span>
           </div>
@@ -723,18 +867,18 @@ export const PhoneCompanionPanel: React.FC<PhoneCompanionPanelProps> = ({
         onToggleFeedback={onToggleFeedback}
       />
 
-      {/* Air-Gapped QR Relay Fallback (if PC/FZ-M1 tablet has Wi-Fi turned off) */}
+      {/* Air-Gapped QR Relay Fallback (if PC has Wi-Fi turned off) */}
       {lastSentName && airGapRelayQr && (
-        <details className="p-3 rounded-xl border border-border bg-card text-xs">
+        <details className="p-4 rounded-2xl border border-border bg-card text-xs">
           <summary className="font-semibold text-foreground cursor-pointer flex items-center justify-between">
             <span>Air-Gapped Relay QR for {lastSentName} (No Wi-Fi Fallback)</span>
             <ShieldCheck className="w-4 h-4 text-primary" />
           </summary>
-          <div className="pt-3 flex flex-col items-center text-center space-y-2">
+          <div className="pt-4 flex flex-col items-center text-center space-y-2.5">
             <QrCodeSvg value={airGapRelayQr} label={`Name-only QR for ${lastSentName}`} />
-            <p className="text-[11px] text-muted-foreground">
-              If the tablet has Wi-Fi disabled, hold this screen to the tablet&apos;s camera or 2D
-              scanner. Contains <strong>Name Only</strong> (<code>{lastSentName}</code>).
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              If Wi-Fi is disabled, hold this screen to the PC&apos;s camera or 2D scanner. Contains{' '}
+              <strong>Name Only</strong> (<code>{lastSentName}</code>).
             </p>
           </div>
         </details>

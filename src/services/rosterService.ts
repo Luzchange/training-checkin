@@ -5,7 +5,7 @@
  * names only. Any column that looks like a DoD ID / SSN (6+ consecutive digits) is ignored.
  */
 
-import { Attendee, TrainingSession } from '../types';
+import { Attendee, formatEntryMethodExport, TrainingSession } from '../types';
 import { formatDisplayName } from './barcodeParser';
 import { formatCreditHours, formatDurationMinutes } from './attendanceMetrics';
 
@@ -161,7 +161,7 @@ export function buildAttendanceExcelXml(
       session.location,
       a.displayName,
       a.timestamp,
-      a.entryMethod,
+      formatEntryMethodExport(a.entryMethod),
       ...(includeUnit ? [a.unit] : []),
       a.checkOutTimestamp || '',
       a.durationMinutes !== undefined ? formatDurationMinutes(a.durationMinutes) : '',
@@ -240,7 +240,7 @@ export function buildAttendanceTsvForSheets(
         session.location || '',
         a.displayName,
         a.timestamp,
-        a.entryMethod,
+        formatEntryMethodExport(a.entryMethod),
         ...(includeUnit ? [a.unit || ''] : []),
         a.checkOutTimestamp || '',
         a.durationMinutes !== undefined ? formatDurationMinutes(a.durationMinutes) : '',

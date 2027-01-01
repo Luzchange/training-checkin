@@ -1,7 +1,7 @@
 {
   "name": "training-checkin",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.4.0",
   "description": "Universal Windows & mobile Name-Only CAC & ID attendance check-in app with Smart Card/NFC, Phone-to-EXE QR bridge, Back-Camera PDF417, USB/HID scanners, and Office Google Drive export",
   "author": "Guru",
   "homepage": "https://github.com/Luzchange/training-checkin",

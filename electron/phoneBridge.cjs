@@ -308,15 +308,22 @@ class PhoneCompanionBridge {
       ? this.status.primaryIp
       : ips[0] || '127.0.0.1';
 
+    const orderedIps = [primaryIp, ...ips.filter((ip) => ip !== primaryIp)].filter(Boolean);
+    const allHttpUrls =
+      this.status.state === 'running' && this.status.httpPort
+        ? orderedIps.map((ip) => `http://${ip}:${this.status.httpPort}`).join(',')
+        : '';
+
     const apkPairPayload =
       this.status.state === 'running' && this.status.httpPort
-        ? `CHECKIN_PAIR|http://${primaryIp}:${this.status.httpPort}|${this.pin}`
+        ? `CHECKIN_PAIR|${allHttpUrls}|${this.pin}`
         : '';
+    const ipsParam = orderedIps.length > 0 ? `&ips=${encodeURIComponent(orderedIps.join(','))}` : '';
     const webScannerUrl =
       this.status.state === 'running' && this.status.httpsPort
-        ? `https://${primaryIp}:${this.status.httpsPort}/?remote=1&pin=${this.pin}${this.status.httpPort ? `&httpPort=${this.status.httpPort}` : ''}`
+        ? `https://${primaryIp}:${this.status.httpsPort}/?remote=1&pin=${this.pin}${this.status.httpPort ? `&httpPort=${this.status.httpPort}` : ''}${ipsParam}`
         : this.status.state === 'running' && this.status.httpPort
-          ? `http://${primaryIp}:${this.status.httpPort}/?remote=1&pin=${this.pin}`
+          ? `http://${primaryIp}:${this.status.httpPort}/?remote=1&pin=${this.pin}${ipsParam}`
           : '';
 
     return {
@@ -506,23 +513,26 @@ class PhoneCompanionBridge {
         }
 
         const cleanGate = sanitizeGateLabel(payload.gateLabel) || undefined;
+        const viaNfc = Boolean(payload.viaNfc);
         const count = this.recordClientSeen(req.socket?.remoteAddress, cleanGate || 'Gate 1', true);
         const nowIso = new Date().toISOString();
         const nextTotal = (this.status.scansReceived || 0) + 1;
+        const tagSuffix = [viaNfc ? 'NFC' : null, cleanGate].filter(Boolean).join(' • ');
 
         this.emitStatus({
           connectedPhones: count,
           activeGates: this.buildActiveGatesSummary(),
           scansReceived: nextTotal,
-          lastScanName: cleanGate ? `${cleanName} (${cleanGate})` : cleanName,
+          lastScanName: tagSuffix ? `${cleanName} (${tagSuffix})` : cleanName,
           lastScanAt: nowIso,
-          message: `Received Name-Only scan${cleanGate ? ` from ${cleanGate}` : ''}: ${cleanName}`,
+          message: `Received Name-Only${viaNfc ? ' NFC' : ''} scan${cleanGate ? ` from ${cleanGate}` : ''}: ${cleanName}`,
         });
 
         if (typeof this.onPhoneScan === 'function') {
           this.onPhoneScan({
             displayName: cleanName,
             gateLabel: cleanGate,
+            viaNfc,
             receivedAt: nowIso,
           });
         }
@@ -531,6 +541,7 @@ class PhoneCompanionBridge {
           ok: true,
           displayName: cleanName,
           gateLabel: cleanGate,
+          viaNfc,
           scansReceived: nextTotal,
         });
       });

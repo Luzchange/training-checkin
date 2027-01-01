@@ -1,6 +1,15 @@
 import React, { useState } from 'react';
 import { BarcodeParseResult } from '../types';
-import { CheckCircle2, AlertTriangle, X, Check, Edit2, AlertCircle, LogOut } from 'lucide-react';
+import {
+  CheckCircle2,
+  AlertTriangle,
+  X,
+  Check,
+  Edit2,
+  AlertCircle,
+  LogOut,
+  Nfc,
+} from 'lucide-react';
 
 interface ScanConfirmationModalProps {
   result: BarcodeParseResult;
@@ -118,9 +127,17 @@ export const ScanConfirmationModal: React.FC<ScanConfirmationModalProps> = ({
         <div className="space-y-3">
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label htmlFor="confirm-name" className="text-xs font-semibold text-muted-foreground uppercase">
-                Attendee Name
-              </label>
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="confirm-name" className="text-xs font-semibold text-muted-foreground uppercase">
+                  Attendee Name
+                </label>
+                {result.sourceType === 'nfc' && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/25">
+                    <Nfc className="w-3 h-3" />
+                    <span>Scanned with NFC</span>
+                  </span>
+                )}
+              </div>
               {!isEditing && (
                 <button
                   type="button"

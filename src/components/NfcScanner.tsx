@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  isContactlessReaderName,
   NfcCardEvent,
   NfcStatus,
   parseNfcCardEvent,
@@ -37,26 +38,67 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
   isPaused,
 }) => {
   const desktopBridge = typeof window !== 'undefined' ? window.desktopBridge : undefined;
+  const androidNfc = typeof window !== 'undefined' ? window.AndroidNfcBridge : undefined;
   const isDesktop = Boolean(desktopBridge?.isDesktop);
+  const hasAndroidNfc = Boolean(androidNfc?.isNfcSupported?.());
   const hasWebNfc = typeof window !== 'undefined' && 'NDEFReader' in window;
 
-  const [nfcStatus, setNfcStatus] = useState<NfcStatus>({
-    state: 'idle',
-    readers: [],
-    selectedReader: '',
-    message: isDesktop
-      ? 'Ready to connect to Windows Smart Card / NFC reader (PC/SC).'
-      : hasWebNfc
-        ? 'Web NFC supported on this browser.'
-        : 'Windows Smart Card / NFC requires running the Check-in Windows desktop app.',
+  const [androidNfcListening, setAndroidNfcListening] = useState<boolean>(() =>
+    Boolean(androidNfc?.isNfcSupported?.() && androidNfc?.isNfcEnabled?.())
+  );
+
+  const [nfcStatus, setNfcStatus] = useState<NfcStatus>(() => {
+    if (isDesktop) {
+      return {
+        state: 'idle',
+        readers: [],
+        selectedReader: '',
+        message: 'Ready to connect to Windows Smart Card / NFC reader (PC/SC).',
+      };
+    }
+    if (hasAndroidNfc) {
+      const enabled = Boolean(androidNfc?.isNfcEnabled?.());
+      return {
+        state: enabled ? 'listening' : 'unavailable',
+        readers: [
+          {
+            name: 'Android Hardware NFC Reader',
+            isContactless: true,
+            cardPresent: false,
+          },
+        ],
+        selectedReader: 'Android Hardware NFC Reader',
+        message: enabled
+          ? 'Android NFC Active — Tap a contactless DoD CAC / PIV card or NFC badge to the back of your phone (records as "Scanned with NFC").'
+          : 'NFC is currently turned OFF in Android Settings. Turn on NFC in Phone Settings and tap Refresh NFC.',
+      };
+    }
+    if (hasWebNfc) {
+      return {
+        state: 'idle',
+        readers: [],
+        selectedReader: '',
+        message: 'Web NFC supported on this browser — tap Start to scan NFC tags.',
+      };
+    }
+    return {
+      state: 'unavailable',
+      readers: [],
+      selectedReader: '',
+      message:
+        'NFC hardware is not available on this device/browser. Use the Camera tab to scan the front 2D barcode on CACs.',
+    };
   });
+
   const [selectedReader, setSelectedReader] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
   const [fastAutoCheckIn, setFastAutoCheckIn] = useState<boolean>(false);
+  const [tagAsNfcOverride, setTagAsNfcOverride] = useState<boolean>(true);
   const [lastTapNotice, setLastTapNotice] = useState<string | null>(null);
   const [webNfcActive, setWebNfcActive] = useState<boolean>(false);
 
   const fastAutoRef = useRef(fastAutoCheckIn);
+  const tagAsNfcRef = useRef(tagAsNfcOverride);
   const isPausedRef = useRef(isPaused);
   const webNfcAbortRef = useRef<AbortController | null>(null);
 
@@ -65,13 +107,29 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
   }, [fastAutoCheckIn]);
 
   useEffect(() => {
+    tagAsNfcRef.current = tagAsNfcOverride;
+  }, [tagAsNfcOverride]);
+
+  useEffect(() => {
     isPausedRef.current = isPaused;
   }, [isPaused]);
 
   const handleNfcCardEvent = useCallback(
     (cardEvent: NfcCardEvent) => {
       if (isPausedRef.current) return;
-      const parsed = parseNfcCardEvent(cardEvent);
+      const rawParsed = parseNfcCardEvent(cardEvent);
+      const isContactless =
+        rawParsed.sourceType === 'nfc' ||
+        isContactlessReaderName(cardEvent.readerName) ||
+        tagAsNfcRef.current;
+      const parsed: BarcodeParseResult =
+        rawParsed.status === 'success'
+          ? {
+              ...rawParsed,
+              sourceType: isContactless ? 'nfc' : 'barcode',
+            }
+          : rawParsed;
+
       const timeStr = new Date().toLocaleTimeString([], {
         hour: '2-digit',
         minute: '2-digit',
@@ -79,13 +137,38 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
       });
       setLastTapNotice(
         parsed.status === 'success'
-          ? `Card tapped on ${cardEvent.readerName} at ${timeStr} (parsed)`
+          ? `${parsed.sourceType === 'nfc' ? 'Scanned with NFC' : 'Smart Card read'} on ${cardEvent.readerName} at ${timeStr}`
           : `Card tapped on ${cardEvent.readerName} at ${timeStr} (${parsed.status})`
       );
       onScanResult(parsed, { fastAutoConfirm: fastAutoRef.current });
     },
     [onScanResult]
   );
+
+  // Subscribe to Native Android Hardware NFC Bridge (when running inside Check-in APK)
+  useEffect(() => {
+    if (!hasAndroidNfc || !androidNfc) return;
+    const enabled = Boolean(androidNfc.isNfcEnabled());
+    if (enabled) {
+      androidNfc.setReaderActive(true);
+      setAndroidNfcListening(true);
+    }
+
+    const onAndroidTag = (ev: Event) => {
+      const custom = ev as CustomEvent<NfcCardEvent>;
+      if (!custom.detail) return;
+      handleNfcCardEvent({
+        ...custom.detail,
+        readerName: custom.detail.readerName || 'Android NFC',
+        receivedAt: new Date().toISOString(),
+      });
+    };
+
+    window.addEventListener('androidNfcCard', onAndroidTag);
+    return () => {
+      window.removeEventListener('androidNfcCard', onAndroidTag);
+    };
+  }, [hasAndroidNfc, androidNfc, handleNfcCardEvent]);
 
   // Subscribe to Windows PC/SC NFC bridge
   useEffect(() => {
@@ -97,7 +180,12 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
         if (!mounted) return;
         const mergedReaders = readers.length > 0 ? readers : status.readers;
         setNfcStatus({ ...status, readers: mergedReaders });
-        setSelectedReader((prev) => selectPreferredNfcReader(mergedReaders, prev));
+        const preferred = selectPreferredNfcReader(mergedReaders, '');
+        setSelectedReader((prev) => prev || preferred);
+        const activeObj = mergedReaders.find((r) => r.name === preferred);
+        if (activeObj) {
+          setTagAsNfcOverride(activeObj.isContactless);
+        }
       })
       .catch(() => {
         // Ignore bridge init errors
@@ -130,18 +218,35 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
   }, []);
 
   const handleRefreshReaders = async () => {
+    if (hasAndroidNfc && androidNfc) {
+      const enabled = Boolean(androidNfc.isNfcEnabled());
+      setAndroidNfcListening(enabled);
+      if (enabled) androidNfc.setReaderActive(true);
+      setNfcStatus((prev) => ({
+        ...prev,
+        state: enabled ? 'listening' : 'unavailable',
+        message: enabled
+          ? 'Android NFC Active — Tap a contactless DoD CAC / PIV card or NFC badge to the back of your phone.'
+          : 'NFC is still turned OFF in Android Settings. Enable NFC in Phone Settings and tap Refresh NFC.',
+      }));
+      return;
+    }
+
     if (!desktopBridge) return;
     setBusy(true);
     try {
       const readers = await desktopBridge.listNfcReaders();
-      setSelectedReader((prev) => selectPreferredNfcReader(readers, prev));
+      const nextPref = selectPreferredNfcReader(readers, selectedReader);
+      setSelectedReader(nextPref);
+      const matched = readers.find((r) => r.name === nextPref);
+      if (matched) setTagAsNfcOverride(matched.isContactless);
       setNfcStatus((prev) => ({
         ...prev,
         readers,
         message:
           readers.length > 0
             ? `Detected ${readers.length} Windows Smart Card / NFC reader(s).`
-            : 'No Smart Card or NFC readers detected. Plug in a USB CAC reader or verify Windows Smart Card service is enabled.',
+            : 'No Smart Card or NFC readers detected. Plug in a USB CAC/NFC reader or verify Windows Smart Card service is enabled.',
       }));
     } finally {
       setBusy(false);
@@ -149,6 +254,27 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
   };
 
   const handleStartListening = async () => {
+    if (hasAndroidNfc && androidNfc) {
+      const enabled = Boolean(androidNfc.isNfcEnabled());
+      if (!enabled) {
+        setAndroidNfcListening(false);
+        setNfcStatus((prev) => ({
+          ...prev,
+          state: 'unavailable',
+          message: 'Please enable NFC in your Android Phone Settings first, then tap Start.',
+        }));
+        return;
+      }
+      androidNfc.setReaderActive(true);
+      setAndroidNfcListening(true);
+      setNfcStatus((prev) => ({
+        ...prev,
+        state: 'listening',
+        message: 'Android NFC Active — Tap CAC or NFC badge to the back of your phone.',
+      }));
+      return;
+    }
+
     if (desktopBridge) {
       setBusy(true);
       try {
@@ -172,7 +298,7 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
         setNfcStatus((prev) => ({
           ...prev,
           state: 'listening',
-          message: 'Web NFC active — tap an NDEF tag to the device.',
+          message: 'Web NFC active — tap an NDEF tag to the device (Scanned with NFC).',
         }));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         ndef.onreading = (event: any) => {
@@ -183,7 +309,10 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
             if (rec.recordType === 'text') {
               const text = decoder.decode(rec.data);
               const parsed = parseNfcNdefText(text);
-              onScanResult(parsed, { fastAutoConfirm: fastAutoRef.current });
+              onScanResult(
+                parsed.status === 'success' ? { ...parsed, sourceType: 'nfc' } : parsed,
+                { fastAutoConfirm: fastAutoRef.current }
+              );
               return;
             }
           }
@@ -205,6 +334,17 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
   };
 
   const handleStopListening = async () => {
+    if (hasAndroidNfc && androidNfc) {
+      androidNfc.setReaderActive(false);
+      setAndroidNfcListening(false);
+      setNfcStatus((prev) => ({
+        ...prev,
+        state: 'idle',
+        message: 'Android NFC listener paused.',
+      }));
+      return;
+    }
+
     if (desktopBridge) {
       setBusy(true);
       try {
@@ -228,12 +368,18 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
     }));
   };
 
-  const isListening = nfcStatus.state === 'listening' || webNfcActive;
-  const readerDetected = nfcStatus.readers.length > 0;
+  const isListening =
+    (hasAndroidNfc ? androidNfcListening : nfcStatus.state === 'listening') || webNfcActive;
+  const readerDetected = hasAndroidNfc || nfcStatus.readers.length > 0;
+  const activeContactless =
+    hasAndroidNfc ||
+    hasWebNfc ||
+    tagAsNfcOverride ||
+    nfcStatus.readers.some((r) => r.isContactless);
 
   return (
     <div className="nfc-scanner space-y-4">
-      <div className="p-4 rounded-xl border border-border bg-card space-y-4">
+      <div className="p-4 sm:p-5 rounded-xl border border-border bg-card space-y-4">
         {/* Header */}
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -243,16 +389,23 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <h2 className="text-sm font-bold text-foreground">
-                  Smart Card / NFC Reader
+                  {hasAndroidNfc ? 'Android NFC CAC / Badge Reader' : 'Smart Card / NFC Reader'}
                 </h2>
                 {readerDetected && (
                   <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                     Reader Ready
                   </span>
                 )}
+                {activeContactless && (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/25">
+                    Scanned with NFC
+                  </span>
+                )}
               </div>
-              <p className="text-xs text-muted-foreground">
-                Universal Windows USB CAC Smart Card &amp; Contactless NFC (Name Only)
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {hasAndroidNfc
+                  ? 'Contactless ISO 14443-4 CAC / PIV & NFC Badges (Name Only)'
+                  : 'Universal Windows USB CAC Smart Card & Contactless NFC (Name Only)'}
               </p>
             </div>
           </div>
@@ -289,11 +442,15 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
           <div className="space-y-1 max-w-sm">
             <p className="text-sm font-bold text-foreground">
               {isListening
-                ? 'Ready — Insert CAC or Tap Smart Card'
-                : 'Start Reader to Listen for CAC / Smart Cards'}
+                ? hasAndroidNfc
+                  ? 'Ready — Hold CAC or NFC Badge Against Back of Phone'
+                  : 'Ready — Insert CAC or Tap Contactless Smart Card'
+                : 'Start Reader to Listen for CAC / NFC Cards'}
             </p>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              Reads PIN-free CAC / PIV public cardholder name via Windows Smart Card (<code>winscard.dll</code>). All ID numbers, branch, and rank are discarded immediately.
+              {hasAndroidNfc
+                ? 'Reads PIN-free contactless PIV / CAC public name or NFC badge text and tags roster entries as "Scanned with NFC". EDIPI & ID numbers are stripped immediately.'
+                : 'Reads PIN-free CAC / PIV public cardholder name via Windows Smart Card (winscard.dll). All ID numbers, branch, and rank are discarded immediately.'}
             </p>
           </div>
 
@@ -311,7 +468,7 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
             ) : (
               <button
                 type="button"
-                disabled={busy || (!isDesktop && !hasWebNfc)}
+                disabled={busy || (!isDesktop && !hasAndroidNfc && !hasWebNfc)}
                 onClick={handleStartListening}
                 className="btn btn-primary text-xs px-4 py-2.5 font-semibold flex items-center gap-1.5"
               >
@@ -320,16 +477,16 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
               </button>
             )}
 
-            {isDesktop && (
+            {(isDesktop || hasAndroidNfc) && (
               <button
                 type="button"
                 disabled={busy}
                 onClick={handleRefreshReaders}
                 className="btn btn-outline text-xs px-3 py-2.5 flex items-center gap-1.5"
-                title="Rescan Windows PC/SC Smart Card / NFC readers"
+                title="Rescan NFC / Smart Card reader status"
               >
                 <RefreshCw className="w-4 h-4" />
-                <span>Detect Readers</span>
+                <span>{hasAndroidNfc ? 'Refresh NFC' : 'Detect Readers'}</span>
               </button>
             )}
           </div>
@@ -337,14 +494,19 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
 
         {/* Windows PC/SC Reader Selector */}
         {isDesktop && (
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <label htmlFor="nfc-reader-select" className="text-xs font-semibold text-foreground block">
               Windows Smart Card / NFC Reader
             </label>
             <select
               id="nfc-reader-select"
               value={selectedReader}
-              onChange={(e) => setSelectedReader(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedReader(val);
+                const found = nfcStatus.readers.find((r) => r.name === val);
+                if (found) setTagAsNfcOverride(found.isContactless);
+              }}
               disabled={isListening}
               className="input w-full text-xs"
             >
@@ -356,6 +518,18 @@ export const NfcScanner: React.FC<NfcScannerProps> = ({
                 </option>
               ))}
             </select>
+
+            <label className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-muted/40 border border-border/50 cursor-pointer text-xs">
+              <span className="text-muted-foreground">
+                Tag check-ins from this reader as <strong className="text-foreground">Scanned with NFC</strong>
+              </span>
+              <input
+                type="checkbox"
+                checked={tagAsNfcOverride}
+                onChange={(e) => setTagAsNfcOverride(e.target.checked)}
+                className="checkbox flex-shrink-0"
+              />
+            </label>
           </div>
         )}
 

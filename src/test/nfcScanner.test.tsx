@@ -95,6 +95,51 @@ describe('Windows Smart Card & Contactless NFC PC/SC Parser', () => {
 describe('NfcScanner Component (Universal Windows Smart Card / NFC Integration)', () => {
   afterEach(() => {
     delete window.desktopBridge;
+    delete window.AndroidNfcBridge;
+  });
+
+  it('supports Native Android Hardware NFC (AndroidNfcBridge) and marks scans as Scanned with NFC', async () => {
+    const setReaderActive = vi.fn();
+    window.AndroidNfcBridge = {
+      isNfcSupported: () => true,
+      isNfcEnabled: () => true,
+      setReaderActive,
+    };
+
+    const results: BarcodeParseResult[] = [];
+    render(
+      <NfcScanner
+        onScanResult={(res) => results.push(res)}
+        onOpenManualEntry={() => {}}
+        feedbackOptions={{ soundEnabled: true, vibrationEnabled: false }}
+        onToggleFeedback={() => {}}
+        isPaused={false}
+      />
+    );
+
+    expect(screen.getByText(/Android NFC CAC \/ Badge Reader/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Scanned with NFC/i).length).toBeGreaterThan(0);
+    expect(setReaderActive).toHaveBeenCalledWith(true);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('androidNfcCard', {
+          detail: {
+            kind: 'piv_cn',
+            readerName: 'Android NFC',
+            subjectCn: 'GAKURIA.MARTIN.G',
+            cardType: 'PIV / CAC (Contactless NFC)',
+          },
+        })
+      );
+    });
+
+    await waitFor(() => {
+      expect(results).toHaveLength(1);
+    });
+    expect(results[0].status).toBe('success');
+    expect(results[0].displayName).toBe('GAKURIA, MARTIN G');
+    expect(results[0].sourceType).toBe('nfc');
   });
 
   it('detects Windows Smart Card / NFC reader, starts listener, and processes PIV/CAC card cleanly', async () => {

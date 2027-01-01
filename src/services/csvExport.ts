@@ -10,7 +10,7 @@
  * - Safe filename generation containing no attendee personal data.
  */
 
-import { Attendee, TrainingSession } from '../types';
+import { Attendee, formatEntryMethodExport, TrainingSession } from '../types';
 import { formatCreditHours, formatDurationMinutes } from './attendanceMetrics';
 
 /**
@@ -94,7 +94,7 @@ export function buildAttendanceCsv(session: TrainingSession, attendees: Attendee
       session.location || '',
       a.displayName,
       a.timestamp,
-      a.entryMethod,
+      formatEntryMethodExport(a.entryMethod),
     ];
 
     if (session.exportFields.includeUnit) {

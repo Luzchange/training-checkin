@@ -15,7 +15,7 @@ import {
 } from './services/storageService';
 import { triggerScanFeedback } from './services/feedbackService';
 import { createSyntheticCac89String, parseBarcodePayload } from './services/barcodeParser';
-import { parseNfcCardEvent } from './services/nfcParser';
+import { NfcCardEvent, parseNfcCardEvent } from './services/nfcParser';
 import {
   DEFAULT_HID_IDLE_FLUSH_MS,
   HidBurstTracker,
@@ -438,12 +438,19 @@ export const App: React.FC = () => {
         unit: session.exportFields.includeUnit ? unit : undefined,
       };
 
+      const listLabel = [
+        cleanGate,
+        method === 'nfc' ? 'Scanned with NFC' : null,
+      ]
+        .filter(Boolean)
+        .join(' • ');
+
       setAttendees((prev) => [newAttendee, ...prev]);
       setLastAddedAttendeeId(newAttendee.id);
-      setLastScannedNameBox(cleanGate ? `${displayName} (${cleanGate})` : displayName);
+      setLastScannedNameBox(listLabel ? `${displayName} (${listLabel})` : displayName);
       triggerScanFeedback('success', feedbackOptions);
       showTemporaryBanner(
-        `Checked in: ${displayName}${timingStatus === 'late' ? ' [LATE]' : ''}`
+        `Checked in: ${displayName}${method === 'nfc' ? ' • Scanned with NFC' : ''}${timingStatus === 'late' ? ' [LATE]' : ''}`
       );
       triggerKioskFlash(
         displayName,
@@ -451,6 +458,7 @@ export const App: React.FC = () => {
         [
           new Date(nowIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           timingStatus === 'late' ? 'Tagged Late' : timingStatus === 'on_time' ? 'On Time' : null,
+          method === 'nfc' ? 'Scanned with NFC' : null,
           cleanGate,
         ]
           .filter(Boolean)
@@ -472,15 +480,25 @@ export const App: React.FC = () => {
   const handleBarcodeScanned = useCallback(
     (
       result: BarcodeParseResult,
-      options?: { fastAutoConfirm?: boolean; gateLabel?: string }
+      options?: { fastAutoConfirm?: boolean; gateLabel?: string; viaNfc?: boolean }
     ) => {
-      if (result.status === 'success') {
-        if (result.displayName) {
-          setLastScannedNameBox(result.displayName);
+      const normalizedResult: BarcodeParseResult =
+        options?.viaNfc && result.status === 'success'
+          ? { ...result, sourceType: 'nfc' }
+          : result;
+
+      if (normalizedResult.status === 'success') {
+        if (normalizedResult.displayName) {
+          setLastScannedNameBox(
+            normalizedResult.sourceType === 'nfc'
+              ? `${normalizedResult.displayName} (Scanned with NFC)`
+              : normalizedResult.displayName
+          );
         }
         // Check for same-name existing check-in
         const duplicate = attendees.find(
-          (a) => a.displayName.toLowerCase() === (result.displayName || '').toLowerCase()
+          (a) =>
+            a.displayName.toLowerCase() === (normalizedResult.displayName || '').toLowerCase()
         );
 
         if (duplicate) {
@@ -502,23 +520,28 @@ export const App: React.FC = () => {
 
           triggerScanFeedback('warning', feedbackOptions);
           setPendingGateLabel(options?.gateLabel);
-          setPendingScanResult(result);
+          setPendingScanResult(normalizedResult);
           return;
         }
 
-        if ((options?.fastAutoConfirm || Boolean(kioskPin)) && result.displayName) {
-          // Strict Name-Only check-in from CAC/Phone/Scanner/Kiosk
+        if ((options?.fastAutoConfirm || Boolean(kioskPin)) && normalizedResult.displayName) {
+          // Strict Name-Only check-in from CAC/Phone/NFC/Scanner/Kiosk
+          const method: Attendee['entryMethod'] = normalizedResult.isSynthetic
+            ? 'synthetic_demo'
+            : normalizedResult.sourceType === 'nfc'
+              ? 'nfc'
+              : 'scan';
           handleAddAttendee(
-            result.displayName,
+            normalizedResult.displayName,
             undefined,
-            result.isSynthetic ? 'synthetic_demo' : 'scan',
+            method,
             options?.gateLabel
           );
           return;
         }
 
         setPendingGateLabel(options?.gateLabel);
-        setPendingScanResult(result);
+        setPendingScanResult(normalizedResult);
       } else {
         if (kioskPin) {
           triggerScanFeedback('warning', feedbackOptions);
@@ -526,7 +549,7 @@ export const App: React.FC = () => {
         }
         // Format not supported or malformed
         triggerScanFeedback('warning', feedbackOptions);
-        setPendingScanResult(result);
+        setPendingScanResult(normalizedResult);
       }
     },
     [
@@ -559,11 +582,15 @@ export const App: React.FC = () => {
             {
               status: 'success',
               displayName: ev.displayName,
-              rawSymbology: 'Phone -> .exe (Name Only)',
+              sourceType: ev.viaNfc ? 'nfc' : 'barcode',
+              rawSymbology: ev.viaNfc
+                ? 'Phone NFC -> .exe (Scanned with NFC)'
+                : 'Phone -> .exe (Name Only)',
             },
             {
               fastAutoConfirm: (autoConfirmPhoneScans || Boolean(kioskPin)) && !isModalPaused,
               gateLabel: ev.gateLabel,
+              viaNfc: ev.viaNfc,
             }
           );
         })
@@ -572,6 +599,10 @@ export const App: React.FC = () => {
     // Handle CAC Smart Card / NFC taps globally when NfcScanner tab is not mounted OR when Kiosk Lock is active
     const nfcTabActive =
       !kioskPin && activeView === 'scanner' && subTab === 'scanner' && scannerMode === 'nfc';
+    const phoneTabActive =
+      !kioskPin &&
+      (activeView === 'phone-remote' ||
+        (activeView === 'scanner' && subTab === 'scanner' && scannerMode === 'phone'));
     const unsubGlobalNfc =
       bridge?.onNfcCard && !nfcTabActive
         ? bridge.onNfcCard((cardEv) => {
@@ -580,6 +611,27 @@ export const App: React.FC = () => {
             handleBarcodeScanned(parsed, { fastAutoConfirm: Boolean(kioskPin) });
           })
         : () => {};
+
+    // Handle Native Android Hardware NFC taps globally when on Camera or Roster views in the APK
+    let cleanupAndroidGlobalNfc = () => {};
+    if (!isDesktopApp && !nfcTabActive && !phoneTabActive) {
+      const onAndroidCard = (ev: Event) => {
+        if (isModalPaused) return;
+        const custom = ev as CustomEvent<NfcCardEvent>;
+        if (!custom.detail) return;
+        const parsed = parseNfcCardEvent({
+          ...custom.detail,
+          readerName: custom.detail.readerName || 'Android NFC',
+          receivedAt: new Date().toISOString(),
+        });
+        handleBarcodeScanned(
+          parsed.status === 'success' ? { ...parsed, sourceType: 'nfc' } : parsed,
+          { fastAutoConfirm: Boolean(kioskPin) }
+        );
+      };
+      window.addEventListener('androidNfcCard', onAndroidCard);
+      cleanupAndroidGlobalNfc = () => window.removeEventListener('androidNfcCard', onAndroidCard);
+    }
 
     // Handle USB/Bluetooth HID keyboard-wedge scans globally when HardwareScanner tab is not mounted OR when Kiosk Lock is active
     const hardwareTabActive =
@@ -626,6 +678,7 @@ export const App: React.FC = () => {
     return () => {
       unsubPhone();
       unsubGlobalNfc();
+      cleanupAndroidGlobalNfc();
       cleanupHid();
     };
   }, [
@@ -645,12 +698,12 @@ export const App: React.FC = () => {
 
   // Confirm pending scan
   const handleConfirmScanResult = (displayName: string, unit?: string) => {
-    handleAddAttendee(
-      displayName,
-      unit,
-      pendingScanResult?.isSynthetic ? 'synthetic_demo' : 'scan',
-      pendingGateLabel
-    );
+    const resolvedMethod: Attendee['entryMethod'] = pendingScanResult?.isSynthetic
+      ? 'synthetic_demo'
+      : pendingScanResult?.sourceType === 'nfc'
+        ? 'nfc'
+        : 'scan';
+    handleAddAttendee(displayName, unit, resolvedMethod, pendingGateLabel);
     setPendingGateLabel(undefined);
     setPendingScanResult(null);
   };
@@ -723,17 +776,20 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col font-sans transition-colors">
       {/* Top Header — Expands smoothly across full Windows laptop screens, with clean title only */}
-      <header className="sticky top-0 z-30 bg-card/90 backdrop-blur-md border-b border-border px-4 lg:px-8 py-3 shadow-xs">
-        <div className="max-w-md md:max-w-2xl lg:max-w-full mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <header className="sticky top-0 z-30 bg-card/90 backdrop-blur-md border-b border-border px-4 sm:px-6 lg:px-8 safe-header shadow-xs">
+        <div className="max-w-md md:max-w-2xl lg:max-w-full mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <img
               src={jmasLogo}
               alt="JMAS Spartan Check-in"
-              className="w-9 h-9 rounded-full select-none flex-shrink-0 shadow-xs"
+              className="w-10 h-10 rounded-full select-none flex-shrink-0 shadow-xs"
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2">
                 <span className="font-bold text-base tracking-tight truncate">Check-in</span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 flex-shrink-0">
+                  JMAS
+                </span>
                 {isDesktopApp && (
                   <button
                     type="button"
@@ -818,7 +874,7 @@ export const App: React.FC = () => {
 
       {/* Main Content Area — Full-width 2-column command center on Windows laptops, compact single column on phones */}
       <main
-        className={`flex-1 w-full mx-auto p-4 lg:px-8 pb-24 lg:pb-8 ${
+        className={`flex-1 w-full mx-auto px-4 sm:px-6 py-5 lg:px-8 pb-28 lg:pb-8 ${
           activeView === 'scanner' || activeView === 'export'
             ? 'max-w-md md:max-w-2xl lg:max-w-full'
             : 'max-w-md md:max-w-2xl lg:max-w-4xl'
@@ -863,17 +919,17 @@ export const App: React.FC = () => {
         )}
 
         {activeView === 'scanner' && session && (
-          <div className="space-y-4">
+          <div className="space-y-5">
             {/* Live Session Controls Toolbar: Sign-Out Duration Mode + Late Arrival Cutoff + Kiosk Lock */}
-            <div className="p-2.5 rounded-xl border border-border bg-card flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="p-3.5 rounded-xl border border-border bg-card flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() =>
                     handleUpdateSession({ enableCheckOutMode: !session.enableCheckOutMode })
                   }
                   aria-pressed={Boolean(session.enableCheckOutMode)}
-                  className={`py-1.5 px-3 rounded-lg font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                  className={`py-2 px-3 rounded-lg font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
                     session.enableCheckOutMode
                       ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                       : 'bg-muted border-border text-muted-foreground hover:text-foreground'
@@ -882,12 +938,12 @@ export const App: React.FC = () => {
                   <LogOut className="w-3.5 h-3.5" />
                   <span>
                     {session.enableCheckOutMode
-                      ? 'Sign-Out Mode ON (2nd Scan = Duration)'
-                      : '2nd Scan = Sign-Out: OFF'}
+                      ? 'Sign-Out ON (2nd Scan)'
+                      : 'Sign-Out Mode: OFF'}
                   </span>
                 </button>
 
-                <div className="flex items-center gap-1.5 bg-muted/50 border border-border rounded-lg px-2.5 py-1">
+                <div className="flex items-center gap-2 bg-muted/50 border border-border rounded-lg px-3 py-1.5">
                   <Clock className="w-3.5 h-3.5 text-primary flex-shrink-0" />
                   <label htmlFor="live-late-cutoff" className="text-[11px] font-medium text-muted-foreground">
                     Late Cutoff:
@@ -902,7 +958,7 @@ export const App: React.FC = () => {
                       })
                     }
                     className="bg-transparent text-foreground font-mono text-xs border-0 p-0"
-                    style={{ minHeight: '22px', outline: 'none' }}
+                    style={{ minHeight: '24px', outline: 'none' }}
                   />
                   {session.lateCutoffTime && (
                     <button
@@ -926,11 +982,11 @@ export const App: React.FC = () => {
             </div>
 
             {/* Mobile-only Sub-tabs (hidden on widescreen Windows laptops where Scanner & Roster display side-by-side) */}
-            <div className="grid grid-cols-2 p-1 rounded-xl bg-muted border border-border lg:hidden">
+            <div className="grid grid-cols-2 p-1.5 gap-1.5 rounded-xl bg-muted border border-border lg:hidden">
               <button
                 type="button"
                 onClick={() => setSubTab('scanner')}
-                className={`py-2 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+                className={`py-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-2 transition-all ${
                   subTab === 'scanner'
                     ? 'bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
@@ -942,7 +998,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSubTab('roster')}
-                className={`py-2 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+                className={`py-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-2 transition-all ${
                   subTab === 'roster'
                     ? 'bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
@@ -957,12 +1013,12 @@ export const App: React.FC = () => {
             <div className="lg:grid lg:grid-cols-12 lg:gap-6 items-start">
               {/* LEFT COLUMN: Live Scan Box + Scanner Input Modes */}
               <div
-                className={`lg:col-span-7 space-y-4 ${
+                className={`lg:col-span-7 space-y-5 ${
                   subTab === 'scanner' ? 'block' : 'hidden lg:block'
                 }`}
               >
                 {/* Live CAC Name-Only Scan Box */}
-                <div className="p-3.5 rounded-xl border border-primary/30 bg-primary/5 flex items-center justify-between gap-3">
+                <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <ShieldCheck className="w-3.5 h-3.5 text-primary flex-shrink-0" />
@@ -971,86 +1027,107 @@ export const App: React.FC = () => {
                       </span>
                     </div>
                     <div
-                      className="font-mono font-bold text-sm text-foreground truncate mt-0.5"
+                      className="font-mono font-bold text-sm text-foreground truncate mt-1"
                       data-testid="name-only-scan-box"
                     >
-                      {lastScannedNameBox || 'Ready — Scan CAC via Smart Card, Phone, USB, or Camera'}
+                      {lastScannedNameBox || 'Ready — Scan CAC via Camera, NFC, Phone, or USB'}
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={handleSimulateQuickScan}
                     title="Test Name-Only CAC check-in with synthetic card"
-                    className="btn btn-outline text-[11px] py-1 px-2.5 font-medium flex-shrink-0 flex items-center gap-1"
+                    className="btn btn-outline text-xs py-1.5 px-3 font-medium flex-shrink-0 flex items-center gap-1.5"
                   >
-                    <Sparkles className="w-3 h-3 text-primary" />
+                    <Sparkles className="w-3.5 h-3.5 text-primary" />
                     <span>Test Scan</span>
                   </button>
                 </div>
 
-                {/* Scanner Input Source Selector (Smart Card/NFC vs Phone->.exe vs USB/Box vs Camera) */}
+                {/* Spacious Scanner Input Source Selector: 3 roomy tabs on mobile/APK, 4 tabs on Windows Desktop */}
                 <div
-                  className="grid grid-cols-4 p-1 rounded-xl bg-muted/60 border border-border gap-1"
+                  className={`grid ${isDesktopApp ? 'grid-cols-4' : 'grid-cols-3'} p-1.5 rounded-xl bg-muted/60 border border-border gap-1.5`}
                   role="tablist"
                   aria-label="Scanner input mode"
                 >
+                  {!isDesktopApp && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={scannerMode === 'camera'}
+                      onClick={() => setScannerMode('camera')}
+                      title="Scan CAC & State IDs with Camera"
+                      className={`py-2.5 px-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                        scannerMode === 'camera'
+                          ? 'bg-card text-foreground shadow-xs font-semibold'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      <Camera className="w-4 h-4 flex-shrink-0" />
+                      <span className="truncate">Camera</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="tab"
                     aria-selected={scannerMode === 'nfc'}
                     onClick={() => setScannerMode('nfc')}
-                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    className={`py-2.5 px-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       scannerMode === 'nfc'
                         ? 'bg-card text-foreground shadow-xs font-semibold'
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    <Nfc className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">Smart Card</span>
+                    <Nfc className="w-4 h-4 flex-shrink-0" />
+                    <span className="truncate">{isDesktopApp ? 'Smart Card' : 'NFC Tap'}</span>
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={scannerMode === 'phone'}
                     onClick={() => setScannerMode('phone')}
-                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    className={`py-2.5 px-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       scannerMode === 'phone'
                         ? 'bg-card text-foreground shadow-xs font-semibold'
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    <Smartphone className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">{isDesktopApp ? 'Phone→.exe' : 'To PC'}</span>
+                    <Smartphone className="w-4 h-4 flex-shrink-0" />
+                    <span className="truncate">{isDesktopApp ? 'Phone→.exe' : 'To PC (.exe)'}</span>
                   </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={scannerMode === 'hardware'}
-                    onClick={() => setScannerMode('hardware')}
-                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                      scannerMode === 'hardware'
-                        ? 'bg-card text-foreground shadow-xs font-semibold'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    <Usb className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">USB / Box</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={scannerMode === 'camera'}
-                    onClick={() => setScannerMode('camera')}
-                    title="Scan CAC & State IDs with Camera"
-                    className={`py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                      scannerMode === 'camera'
-                        ? 'bg-card text-foreground shadow-xs font-semibold'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    <Camera className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">Camera</span>
-                  </button>
+                  {isDesktopApp && (
+                    <>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={scannerMode === 'hardware'}
+                        onClick={() => setScannerMode('hardware')}
+                        className={`py-2.5 px-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                          scannerMode === 'hardware'
+                            ? 'bg-card text-foreground shadow-xs font-semibold'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <Usb className="w-4 h-4 flex-shrink-0" />
+                        <span className="truncate">USB / Box</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={scannerMode === 'camera'}
+                        onClick={() => setScannerMode('camera')}
+                        title="Scan CAC & State IDs with Camera"
+                        className={`py-2.5 px-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                          scannerMode === 'camera'
+                            ? 'bg-card text-foreground shadow-xs font-semibold'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <Camera className="w-4 h-4 flex-shrink-0" />
+                        <span className="truncate">Camera</span>
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 {scannerMode === 'nfc' ? (
@@ -1187,7 +1264,7 @@ export const App: React.FC = () => {
       {session && activeView === 'scanner' && (
         <nav
           aria-label="Session Navigation"
-          className="fixed bottom-0 inset-x-0 bg-card/95 backdrop-blur-md border-t border-border p-3 z-20 lg:hidden"
+          className="fixed bottom-0 inset-x-0 bg-card/95 backdrop-blur-md border-t border-border px-4 safe-bottom-nav z-20 lg:hidden"
         >
           <div className="max-w-md md:max-w-2xl mx-auto flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">

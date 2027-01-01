@@ -1,7 +1,7 @@
 {
   "name": "Check-in (JMAS)",
   "short_name": "Check-in",
-  "description": "Privacy-first attendance check-in with Back-Camera ID scanning (CAC & State ID), Panasonic FZ-M1 NFC, and USB barcode support.",
+  "description": "Universal Windows & Android Name-Only CAC & ID check-in with Smart Card / NFC, Phone-to-.exe QR scanner, Front-of-CAC PDF417 camera, and Office Google Drive export.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

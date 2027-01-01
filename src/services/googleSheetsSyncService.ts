@@ -11,7 +11,7 @@
  * - Only sanitized Name-Only roster fields are transmitted; never raw barcode payloads or IDs.
  */
 
-import { Attendee, TrainingSession } from '../types';
+import { Attendee, formatEntryMethodExport, TrainingSession } from '../types';
 import { formatDurationMinutes } from './attendanceMetrics';
 
 export const GOOGLE_APPS_SCRIPT_TEMPLATE = `function doPost(e) {
@@ -58,7 +58,9 @@ function serializeAttendeeRow(session: TrainingSession, a: Attendee) {
         : a.attendanceStatus === 'on_time'
           ? 'On-Time'
           : '',
-    gateOrMethod: a.gateLabel ? `${a.gateLabel} (${a.entryMethod})` : a.entryMethod,
+    gateOrMethod: a.gateLabel
+      ? `${a.gateLabel} (${formatEntryMethodExport(a.entryMethod)})`
+      : formatEntryMethodExport(a.entryMethod),
   };
 }
 

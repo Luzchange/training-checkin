@@ -172,13 +172,22 @@ export interface DesktopBridgeApi {
   stopPhoneBridge?: () => Promise<PhoneBridgeStatus>;
   regeneratePhonePin?: () => Promise<PhoneBridgeStatus>;
   setPhonePrimaryIp?: (ip: string) => Promise<PhoneBridgeStatus>;
+  checkPhoneFirewall?: () => Promise<{ allowed: boolean }>;
+  allowPhoneFirewall?: () => Promise<{ ok: boolean; error?: string }>;
   onPhoneScan?: (callback: (event: PhoneScanEvent) => void) => () => void;
   onPhoneStatusChange?: (callback: (status: PhoneBridgeStatus) => void) => () => void;
+}
+
+export interface AndroidNfcBridgeApi {
+  isNfcSupported: () => boolean;
+  isNfcEnabled: () => boolean;
+  setReaderActive: (active: boolean) => void;
 }
 
 declare global {
   interface Window {
     desktopBridge?: DesktopBridgeApi;
+    AndroidNfcBridge?: AndroidNfcBridgeApi;
   }
 }
 

@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('desktopBridge', {
   isDesktop: true,
   platform: process.platform,
-  appVersion: '1.2.0',
+  appVersion: '1.4.0',
 
   // Windows App Integration, Shortcuts & Window Preferences
   getDesktopAppInfo: () => ipcRenderer.invoke('desktop:get-app-info'),
@@ -91,6 +91,8 @@ contextBridge.exposeInMainWorld('desktopBridge', {
   stopPhoneBridge: () => ipcRenderer.invoke('phone:stop'),
   regeneratePhonePin: () => ipcRenderer.invoke('phone:regenerate-pin'),
   setPhonePrimaryIp: (ip) => ipcRenderer.invoke('phone:set-primary-ip', ip),
+  checkPhoneFirewall: () => ipcRenderer.invoke('phone:check-firewall'),
+  allowPhoneFirewall: () => ipcRenderer.invoke('phone:allow-firewall'),
 
   onPhoneScan: (callback) => {
     if (typeof callback !== 'function') return () => {};
